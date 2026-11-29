@@ -487,7 +487,6 @@ fn resolve_node(app: &AppHandle<tauri::Wry>) -> PathBuf {
     let bundled = app
         .path()
         .resource_dir()
-        .ok()
         .map(|dir| dir.join(node_binary_name()));
     if let Ok(path) = bundled {
         if path.is_file() {
