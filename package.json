@@ -19,7 +19,8 @@
     "build:electron": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "smoke": "node scripts/smoke-test.mjs",
+    "smoke": "node scripts/smoke-test.mjs && node scripts/smoke-sidecar.mjs",
+    "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
     "test:unit": "node --test \"tests/unit/*.test.ts\"",
     "test": "node scripts/smoke-test.mjs && node --test \"tests/unit/*.test.ts\""
   },
