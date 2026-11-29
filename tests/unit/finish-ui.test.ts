@@ -33,17 +33,19 @@ test("Settings has exactly the seven groups, in screens.ts order", () => {
 
 test("every existing Settings section still belongs to a group", () => {
   const SECTIONS = [
-    "general", "voice", "share", "online", "web", "tools",
-    "integrations", "privacy", "backups", "activity", "developer", "about",
+    "general", "voice", "share", "beta", "snapshots", "projects", "archived",
+    "online", "web", "tools", "goatbot", "decisions", "scheduled",
+    "integrations", "sourcecontrol", "privacy", "backups", "activity", "developer", "about",
   ];
   assert.deepEqual(Object.keys(SETTINGS_GROUP_OF).sort(), [...SECTIONS].sort());
   assert.deepEqual(
     SETTINGS_GROUP_OF,
     {
       general: "general", voice: "general", share: "general",
+      beta: "general", snapshots: "general", projects: "general", archived: "general",
       online: "online", web: "online",
-      tools: "tools",
-      integrations: "integrations",
+      tools: "tools", goatbot: "tools", decisions: "tools", scheduled: "tools",
+      integrations: "integrations", sourcecontrol: "integrations",
       privacy: "privacy", backups: "privacy",
       about: "about", activity: "about",
       developer: "developer",

@@ -24,6 +24,7 @@ import { shutdownMcp } from "./services/mcp.mjs";
 import { shutdownEmbeddingEngine } from "./services/embedding.mjs";
 import { shutdownShare } from "./services/share.mjs";
 import { shutdownRerankEngine } from "./services/rerank.mjs";
+import { refreshSnapshotShortcut } from "./services/snapshots.mjs";
 import { applyUiScale } from "./services/assist.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -373,6 +374,9 @@ app.whenReady().then(() => {
 
   buildAppMenu();
   nativeTheme.themeSource = "dark";
+  // The snapshot shortcut (Settings → Snapshots) captures even when the
+  // app is in the background; a shortcut the OS refuses just stays off.
+  void refreshSnapshotShortcut().catch(() => undefined);
   // The splash covers the boot; the main window closes it when ready.
   const splash = createSplash();
   createWindow(splash);

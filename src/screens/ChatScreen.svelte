@@ -37,6 +37,7 @@
   import { loadRecentModels, recordRecentModel, saveRecentModels } from "../lib/recentModels";
   import { loadModelTraits, saveModelTraits, setModelTraits, traitsFor, type ModelTraits } from "../lib/modelTraits";
   import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault, type ProjectDefault } from "../lib/projectDefaults";
+  import { pendingSnapshot, takePendingSnapshot } from "../lib/snapshots.svelte";
   import { providerKey, resolveChoreModel } from "../lib/modelPicker";
   import { folderName } from "../lib/chatGroups";
   import FanoutDialog from "../components/FanoutDialog.svelte";
@@ -551,6 +552,13 @@
     } catch (e: unknown) {
       chatError = `Chat settings could not load: ${errorMessage(e)}`;
     }
+    // A project folder's system prompt wins over the app-wide one, but
+    // only for a chat that has not started yet: a saved thread keeps the
+    // prompt it was saved with (its own load overwrites this below).
+    if (!activeThreadId) {
+      const projectPrompt = defaultFor(projectDefaults, activeFolder)?.system_prompt;
+      if (projectPrompt) systemPrompt = projectPrompt;
+    }
     // Skills for the "/" slash menu in the input box.
     try {
       skills = await api.skillsList();
@@ -789,6 +797,17 @@
   });
   $effect(() => {
     onBusyChanged?.(run.streaming);
+  });
+  // A snapshot captured from Settings (or the global shortcut) waits in
+  // the pending store; the active tab's composer picks it up as an image.
+  // Only the active tab takes it, so a background tab never steals it.
+  $effect(() => {
+    const snap = pendingSnapshot.current;
+    if (snap && active && pendingImages.length < MAX_IMAGES) {
+      pendingImages.push(snap.data_url);
+      takePendingSnapshot();
+      showToast("Snapshot attached to this chat.");
+    }
   });
   $effect(() => {
     onTitleChanged?.(activeThreadTitle);

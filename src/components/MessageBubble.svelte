@@ -9,6 +9,8 @@
   import QuestionDock from "./QuestionDock.svelte";
   import TodoList from "./TodoList.svelte";
   import { questionItems } from "../lib/chatParts";
+  import { beta } from "../lib/beta.svelte";
+  import { betweenPartVisible, toolPartVisible } from "../lib/betaSettings";
   import { parseQuestion } from "../lib/questions";
   import { splitEventMessage } from "../lib/a2ui";
   import { openInBrowser } from "../lib/links";
@@ -117,6 +119,23 @@
   // A long question starts collapsed when the reading setting is on and
   // expands in place; editing always sees the full text.
   const LONG_QUESTION = 240;
+
+  // Tool-call visibility (Settings → Beta): how much of the agent's work
+  // the transcript shows. Approvals always show — hiding a call that
+  // needs an answer would strand it — and so do questions and errors.
+  const visibleParts = $derived.by(() => {
+    const visibility = beta.settings.tool_call_visibility;
+    if (visibility === "showAll") return parts;
+    return parts.filter((part) => {
+      if (part.type === "tool") {
+        return toolPartVisible(visibility, part.status, !!approvals[part.id]);
+      }
+      if (part.type === "reasoning" || part.type === "todos") {
+        return betweenPartVisible(visibility);
+      }
+      return true;
+    });
+  });
   let questionExpanded = $state(false);
   const longQuestion = $derived(role === "user" && collapseLong && content.length > LONG_QUESTION);
   // A message sent from an A2UI form shows its readable line; the A2UI
@@ -295,7 +314,7 @@
         </ul>
       {/if}
 
-      {#if streaming && !content.trim() && parts.length === 0}
+      {#if streaming && !content.trim() && visibleParts.length === 0}
         <div class="typing flex h-7 items-center gap-1.5" role="status" aria-label="LocalAide is thinking">
           <span></span><span></span><span></span>
         </div>
@@ -303,11 +322,11 @@
 
       {#if raw}
         <pre class="whitespace-pre-wrap break-words rounded-xl border border-ink-800 bg-ink-950 p-3 font-mono text-[13px] leading-6 text-ink-200">{content}</pre>
-      {:else if parts.length > 0}
+      {:else if visibleParts.length > 0}
         <div class="space-y-2">
-          {#each parts as part, i (i)}
+          {#each visibleParts as part, i (i)}
             {#if part.type === "reasoning"}
-              <ThinkingBlock text={part.text} ms={part.ms ?? null} live={streaming && i === parts.length - 1} />
+              <ThinkingBlock text={part.text} ms={part.ms ?? null} live={streaming && i === visibleParts.length - 1} />
             {:else if part.type === "question"}
               <QuestionDock
                 items={questionItems(part)}
@@ -344,7 +363,7 @@
               />
             {:else if part.type === "text" && part.text.trim()}
               <div class={i > 0 ? "pt-1" : ""}>
-                <AnswerText text={part.text} caret={streaming && i === parts.length - 1} onChoose={isLast && !streaming && onAnswer ? (text) => onAnswer?.(text, null) : undefined} {onA2uiAction} />
+                <AnswerText text={part.text} caret={streaming && i === visibleParts.length - 1} onChoose={isLast && !streaming && onAnswer ? (text) => onAnswer?.(text, null) : undefined} {onA2uiAction} />
               </div>
             {/if}
           {/each}

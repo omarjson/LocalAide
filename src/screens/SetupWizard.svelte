@@ -11,6 +11,7 @@
   import { openLegal } from "../lib/legal.svelte";
   import GhostMascot, { type GhostMood } from "../components/GhostMascot.svelte";
   import ProviderForm from "../components/ProviderForm.svelte";
+  import OnboardingChoices from "../components/OnboardingChoices.svelte";
   import { moduleOn } from "../lib/dev.svelte";
   import { applyTheme, currentTheme, type Theme } from "../lib/theme";
   import type { CloudConfigStatus } from "../lib/api/bindings";
@@ -547,6 +548,10 @@
           {/each}
         </div>
         <span class="text-xs text-ink-500">More in Settings → General → Appearance.</span>
+      </div>
+      <div class="mt-5">
+        <h3 class="mb-2 text-[15px] font-semibold text-ink-50">Your data stays here</h3>
+        <OnboardingChoices />
       </div>
       <button onclick={() => (onFinished ? onFinished() : location.reload())} class="btn-primary mt-5">
         <Icon name="chat" class="h-4 w-4" />Start chatting

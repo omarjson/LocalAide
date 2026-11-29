@@ -73,8 +73,10 @@ test("notifications panel is opt-in, local-only and rendered in Settings", () =>
 });
 
 test("notifications hook the real event flow, never an invented Tauri event", () => {
-  // Only these event names are actually emitted by this app's Rust side.
-  const realEvents = new Set(["engine-download", "engine-status", "automations-changed"]);
+  // Only these event names are actually emitted by this app's backend.
+  // localaide:snapshot-captured comes from electron/services/snapshots.mjs
+  // (the global capture shortcut) via emitEvent.
+  const realEvents = new Set(["engine-download", "engine-status", "automations-changed", "localaide:snapshot-captured"]);
   const listens = [...app.matchAll(/listen(?:<[^>]*>)?\(\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(listens.length > 0, "there should be at least one real listener");
   for (const name of listens) {

@@ -8,12 +8,15 @@
     description,
     control,
     class: className = "",
+    id = undefined,
   }: {
     icon?: IconName;
     title: string;
     description: string;
     control?: Snippet;
     class?: string;
+    /** Anchor for settings search: the row is `id="setting-<id>"`. */
+    id?: string;
   } = $props();
 </script>
 
@@ -22,7 +25,7 @@
      settings column is ~440px and the slider ate the label down to one
      word a line. Container queries (not the viewport) decide, so the
      breakpoint follows the column wherever this row is used. -->
-<div class={`flex flex-col gap-4 p-4 @md:min-h-16 @md:flex-row @md:items-center @md:gap-4 sm:px-[18px] ${className}`}>
+<div id={id ? `setting-${id}` : undefined} class={`flex flex-col gap-4 p-4 @md:min-h-16 @md:flex-row @md:items-center @md:gap-4 sm:px-[18px] ${className}`}>
   <div class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-ink-800 text-ink-200">
     <Icon name={icon} class="h-[18px] w-[18px]" />
   </div>

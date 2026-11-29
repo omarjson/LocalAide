@@ -9,6 +9,8 @@
   import { dur } from "../lib/motion";
   import { formatBytes } from "../lib/format";
   import { refreshShare, setShare, share } from "../lib/share.svelte";
+  import { beta, loadBeta } from "../lib/beta.svelte";
+  import { requestSettings } from "../lib/nav.svelte";
   import type { PairInfo, ShareStarted } from "../lib/api/bindings";
 
   let links = $state<ShareStarted | null>(null);
@@ -21,6 +23,7 @@
 
   onMount(() => {
     void refreshShare();
+    if (!beta.loaded) void loadBeta();
     // The QR and pairing code are cheap and local; refresh whenever this
     // screen opens, so a session started elsewhere still shows them.
     void loadPair();
@@ -174,6 +177,25 @@
   {/if}
 
   {#if error}<p class="mt-3 rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-300" role="alert">{error}</p>{/if}
+
+  <div class="mt-6 rounded-xl border border-ink-700 bg-ink-900 p-4" id="setting-guest-links">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="perm-icon"><Icon name="users" class="h-4 w-4" /></span>
+      <div class="min-w-0 flex-1">
+        <p class="font-semibold text-ink-50">Guest links</p>
+        {#if beta.settings.guest_links_enabled}
+          <p class="text-[13px] leading-5 text-ink-400">Guest links are switched on in Beta, but creating one is not built yet — it arrives with the sharing work in the next slice. Nothing is shared until then.</p>
+        {:else}
+          <p class="text-[13px] leading-5 text-ink-400">Share a thread with a guest who watches it live and sends messages you approve. Guest links are off in Beta.</p>
+        {/if}
+      </div>
+      {#if !beta.settings.guest_links_enabled}
+        <Button variant="secondary" onclick={() => requestSettings("beta")}>Turn on in Beta</Button>
+      {:else}
+        <span class="text-sm text-emerald-300">On — coming next slice</span>
+      {/if}
+    </div>
+  </div>
 
   <ul class="mt-6 space-y-1.5 text-sm text-ink-400">
     <li class="flex gap-2"><Icon name="shield" class="mt-0.5 h-4 w-4 shrink-0 text-ink-500" />Every request without a valid token is refused. Tokens are made on this computer and kept only as hashes.</li>

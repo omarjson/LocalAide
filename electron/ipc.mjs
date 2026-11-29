@@ -47,6 +47,8 @@ import { runSelfTest } from "./services/selftest.mjs";
 import * as share from "./services/share.mjs";
 import * as backup from "./services/backup.mjs";
 import * as rerank from "./services/rerank.mjs";
+import * as slice4 from "./services/slice4.mjs";
+import * as snapshots from "./services/snapshots.mjs";
 import { capabilities } from "./services/models.mjs";
 import { complete, buildBody } from "./services/stream.mjs";
 
@@ -434,10 +436,100 @@ const commands = {
   }),
   settings_theme: guard(async () => loadConfig().theme ?? null),
   settings_set_theme: guard(async (args) => {
-    const value = args.theme === "dark" || args.theme === "light" ? args.theme : null;
+    // dark / light / system, or custom:<id> for a theme in custom_themes.
+    // Anything else stores null (dark), never a value the UI can't apply.
+    const value = slice4.validThemeValue(args.theme ?? null, loadConfig().custom_themes ?? []);
     updateConfig((cfg) => {
       cfg.theme = value;
     });
+  }),
+
+  // Slice 4: beta switches, snapshots, custom themes, and stored config
+  // for source control (slice 8), GoatBot (slice 6), decision inbox
+  // (slice 8) and onboarding choices.
+  beta_get: guard(async () => slice4.normalizeBeta(loadConfig().beta ?? {})),
+  beta_set: guard(async (args) => {
+    const next = slice4.normalizeBeta(args.patch ?? args.beta ?? {}, loadConfig().beta ?? {});
+    updateConfig((cfg) => {
+      cfg.beta = next;
+    });
+    return next;
+  }),
+  snapshot_sources: guard(async () => snapshots.listSnapshotSources()),
+  snapshot_capture: guard(async (args) => snapshots.captureSnapshot(args?.source_id ?? null)),
+  snapshot_settings_get: guard(async () => slice4.normalizeSnapshotSettings(loadConfig().snapshots ?? {})),
+  snapshot_settings_set: guard(async (args) => {
+    const next = slice4.normalizeSnapshotSettings(args.settings ?? {}, loadConfig().snapshots ?? {});
+    updateConfig((cfg) => {
+      cfg.snapshots = next;
+    });
+    await snapshots.refreshSnapshotShortcut();
+    return next;
+  }),
+  themes_list: guard(async () => loadConfig().custom_themes ?? []),
+  themes_save: guard(async (args) => {
+    const theme = slice4.validateCustomTheme(args.theme ?? {});
+    updateConfig((cfg) => {
+      const list = [...(cfg.custom_themes ?? [])];
+      const at = list.findIndex((t) => t.id === theme.id);
+      if (at >= 0) list[at] = theme;
+      else list.push(theme);
+      cfg.custom_themes = list;
+    });
+    return loadConfig().custom_themes ?? [];
+  }),
+  themes_delete: guard(async (args) => {
+    const id = typeof args.id === "string" ? args.id : "";
+    updateConfig((cfg) => {
+      cfg.custom_themes = (cfg.custom_themes ?? []).filter((t) => t.id !== id);
+      if (cfg.theme === `custom:${id}`) cfg.theme = null;
+    });
+    return loadConfig().custom_themes ?? [];
+  }),
+  themes_import: guard(async (args) => {
+    const imported = slice4.parseCustomThemesImport(args.json ?? "");
+    updateConfig((cfg) => {
+      const list = [...(cfg.custom_themes ?? [])];
+      for (const theme of imported) {
+        const at = list.findIndex((t) => t.id === theme.id);
+        if (at >= 0) list[at] = theme;
+        else list.push(theme);
+      }
+      cfg.custom_themes = list.slice(0, 20);
+    });
+    return loadConfig().custom_themes ?? [];
+  }),
+  source_control_get: guard(async () => slice4.normalizeSourceControl(loadConfig().source_control ?? {})),
+  source_control_set: guard(async (args) => {
+    const next = slice4.normalizeSourceControl(args.settings ?? {}, loadConfig().source_control ?? {});
+    updateConfig((cfg) => {
+      cfg.source_control = next;
+    });
+    return next;
+  }),
+  goatbot_get: guard(async () => slice4.normalizeGoatBot(loadConfig().goatbot ?? {})),
+  goatbot_set: guard(async (args) => {
+    const next = slice4.normalizeGoatBot(args.settings ?? {}, loadConfig().goatbot ?? {});
+    updateConfig((cfg) => {
+      cfg.goatbot = next;
+    });
+    return next;
+  }),
+  decision_inbox_get: guard(async () => slice4.normalizeDecisionInbox(loadConfig().decision_inbox ?? {})),
+  decision_inbox_set: guard(async (args) => {
+    const next = slice4.normalizeDecisionInbox(args.settings ?? {}, loadConfig().decision_inbox ?? {});
+    updateConfig((cfg) => {
+      cfg.decision_inbox = next;
+    });
+    return next;
+  }),
+  onboarding_get: guard(async () => slice4.normalizeOnboarding(loadConfig().onboarding ?? {})),
+  onboarding_set: guard(async (args) => {
+    const next = slice4.normalizeOnboarding(args.choices ?? {}, loadConfig().onboarding ?? {});
+    updateConfig((cfg) => {
+      cfg.onboarding = next;
+    });
+    return next;
   }),
   chat_prefs_get: guard(async () => {
     const cfg = loadConfig();

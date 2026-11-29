@@ -6,6 +6,8 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { chats, deleteChat, forgetFolder, groupChats, newChat, newChatInFolder, openChat } from "../lib/chats.svelte";
+  import { archiveThread, isArchived } from "../lib/archivedThreads.svelte";
+  import { beta } from "../lib/beta.svelte";
   import { dur, motion } from "../lib/motion";
   import { portal } from "../lib/portal";
   import { fileManagerName } from "../lib/platform";
@@ -20,7 +22,19 @@
   let pendingDelete = $state<ChatThread | null>(null);
   let pendingProjectDelete = $state<{ name: string; path: string; threads: ChatThread[] } | null>(null);
 
-  const groups = $derived(groupChats(chats.threads, chats.folders, query));
+  // Archived threads never list here; they live in Settings → Archived threads.
+  const visibleThreads = $derived(chats.threads.filter((t) => !isArchived(t.id)));
+  const groups = $derived(groupChats(visibleThreads, chats.folders, query));
+  // Working shelf (Beta): running work stays in Priority at the top, and
+  // the rest is already ordered by last reply (listThreads sorts by updated_at).
+  const runningThreads = $derived.by(() => {
+    if (!beta.settings.working_shelf) return [] as ChatThread[];
+    const byId = new Map(visibleThreads.map((t) => [t.id, t]));
+    return chats.tabs
+      .filter((tab) => tab.busy && tab.id)
+      .map((tab) => byId.get(tab.id as string))
+      .filter((t): t is ChatThread => !!t);
+  });
   const LIMIT = 6;
 
   const open = (t: ChatThread) => {
@@ -38,6 +52,10 @@
     } catch (e: unknown) {
       showToast(`The folder could not be opened: ${errorMessage(e)}`, "error");
     }
+  };
+  const archive = (t: ChatThread) => {
+    archiveThread(t.id);
+    showToast(`“${t.title}” archived. Restore it in Settings → Archived threads.`);
   };
   const confirmDelete = async () => {
     const t = pendingDelete;
@@ -67,6 +85,7 @@
 {#snippet row(t: ChatThread)}
   <div class={`chat-row group ${t.id === chats.activeId ? "chat-row-on" : ""}`}>
     <button type="button" class="min-w-0 flex-1 truncate py-1.5 pl-2.5 pr-1 text-left" aria-current={t.id === chats.activeId ? "true" : undefined} onclick={() => open(t)} title={t.title}>{t.title}</button>
+    <button type="button" class="chat-row-del" aria-label={`Archive chat ${t.title}`} title="Archive chat" onclick={() => archive(t)}><Icon name="archive" class="h-3.5 w-3.5" /></button>
     <button type="button" class="chat-row-del" aria-label={`Delete chat ${t.title}`} title="Delete chat" onclick={() => (pendingDelete = t)}><Icon name="trash" class="h-3.5 w-3.5" /></button>
   </div>
 {/snippet}
@@ -79,6 +98,16 @@
     <button type="button" class="side-icon" aria-label="New chat" title="New chat (Ctrl+N)" onclick={() => start(null)}><Icon name="square_pen" class="h-4 w-4" /></button>
     <button type="button" class="side-icon" aria-label="New chat in a folder" title="New chat in a project folder" onclick={() => void startInFolder()}><Icon name="folder-plus" class="h-4 w-4" /></button>
   </div>
+
+  {#if runningThreads.length > 0}
+    <div class="px-1.5 pb-1 pt-1">
+      <div class="flex items-center gap-1.5 px-1 pb-0.5 text-xs font-semibold text-ink-500">
+        <span class="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true"></span>
+        Priority — running now
+      </div>
+      {#each runningThreads as t (t.id)}{@render row(t)}{/each}
+    </div>
+  {/if}
 
   {#each groups.folders as g (g.path)}
     <div>
@@ -127,7 +156,7 @@
       <button type="button" class="px-2 py-1 text-xs text-ink-500 hover:text-ink-200" onclick={() => (more[""] = true)}>Show {groups.plain.length - 12} more</button>
     {/if}
   {/if}
-  {#if chats.threads.length === 0 && groups.folders.length === 0}
+  {#if visibleThreads.length === 0 && groups.folders.length === 0}
     <p class="px-2 py-1 text-xs leading-5 text-ink-600">Chats save themselves after the first answer.</p>
   {:else if query && groups.plain.length === 0 && groups.folders.length === 0}
     <p class="px-2 py-1 text-xs text-ink-600">No chat matches.</p>

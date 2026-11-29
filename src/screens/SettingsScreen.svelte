@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { slide } from "svelte/transition";
   import Button from "../components/Button.svelte";
@@ -24,7 +24,7 @@
   import { openInBrowser } from "../lib/links";
   import { dur } from "../lib/motion";
   import { openLegal } from "../lib/legal.svelte";
-  import { settingsRequest, settingsView, type SettingsSectionId } from "../lib/nav.svelte";
+  import { settingsRequest, settingsView, screenRequest, type SettingsSectionId } from "../lib/nav.svelte";
   import { dev, flag, moduleOn, resetDev, updateDev } from "../lib/dev.svelte";
   import { clearRequestLog, requestLog } from "../lib/requestLog.svelte";
   import { buildDiagnosticReport, requestStats } from "../lib/diagnostics";
@@ -38,7 +38,18 @@
   import McpOAuthPanel from "../components/McpOAuthPanel.svelte";
   import AgentsPanel from "../components/AgentsPanel.svelte";
   import DoctorPanel from "../components/DoctorPanel.svelte";
-  import { applyAccent, applyDensity, applyFont, applyTheme, currentAccent, currentDensity, currentFont, currentTheme, type Accent, type AppFont, type Density } from "../lib/theme";
+  import { applyAccent, applyDensity, applyFont, applyThemeId, currentAccent, currentDensity, currentFont, currentThemeId, type Accent, type AppFont, type Density } from "../lib/theme";
+  import { searchSettings, type SettingsSearchItem } from "../lib/settingsSearch";
+  import BetaSettings from "../components/BetaSettings.svelte";
+  import SnapshotsSettings from "../components/SnapshotsSettings.svelte";
+  import ProjectsSettings from "../components/ProjectsSettings.svelte";
+  import ArchivedThreadsSettings from "../components/ArchivedThreadsSettings.svelte";
+  import SourceControlSettings from "../components/SourceControlSettings.svelte";
+  import GoatBotSettings from "../components/GoatBotSettings.svelte";
+  import DecisionInboxSettings from "../components/DecisionInboxSettings.svelte";
+  import ScheduledTasksSettings from "../components/ScheduledTasksSettings.svelte";
+  import CustomThemeEditor from "../components/CustomThemeEditor.svelte";
+  import OnboardingChoices from "../components/OnboardingChoices.svelte";
   import { SETTINGS_GROUPS, SETTINGS_GROUP_OF, type SettingsGroupId } from "../lib/screens";
   import GoalPanel from "../components/GoalPanel.svelte";
   import UsagePanel from "../components/UsagePanel.svelte";
@@ -72,14 +83,22 @@
     action: () => void | Promise<void>;
   };
 
-  const allSections: { id: SettingsSection; label: string; icon: "sun" | "cloud" | "globe" | "lock" | "database" | "file" | "info" | "plug" | "flask" | "wrench" | "mic" | "link" }[] = [
+  const allSections: { id: SettingsSection; label: string; icon: "sun" | "cloud" | "globe" | "lock" | "database" | "file" | "info" | "plug" | "flask" | "wrench" | "mic" | "link" | "camera" | "archive" | "bot" | "inbox" | "git" | "folder" | "calendar" }[] = [
     { id: "general", label: "General", icon: "sun" },
+    { id: "beta", label: "Beta", icon: "flask" },
+    { id: "snapshots", label: "Snapshots", icon: "camera" },
+    { id: "projects", label: "Projects", icon: "folder" },
+    { id: "archived", label: "Archived threads", icon: "archive" },
     { id: "online", label: "Online providers", icon: "cloud" },
     { id: "tools", label: "Tools and MCP", icon: "wrench" },
     { id: "web", label: "Web search", icon: "globe" },
     { id: "voice", label: "Voice", icon: "mic" },
     { id: "share", label: "Share my assistant", icon: "link" },
     { id: "integrations", label: "Integrations", icon: "plug" },
+    { id: "sourcecontrol", label: "Source control", icon: "git" },
+    { id: "goatbot", label: "GoatBot", icon: "bot" },
+    { id: "decisions", label: "Decision inbox", icon: "inbox" },
+    { id: "scheduled", label: "Scheduled tasks", icon: "calendar" },
     { id: "privacy", label: "Privacy & files", icon: "lock" },
     { id: "backups", label: "Backups", icon: "database" },
     { id: "activity", label: "Activity log", icon: "file" },
@@ -107,13 +126,21 @@
   // its title, live in SECTION_KEYWORDS.
   const SECTION_KEYWORDS: Record<SettingsSection, string> = {
     general: "theme dark light appearance scale font size engine memory ram model context startup language",
+    beta: "beta experimental new design working shelf tool calls guest links",
+    snapshots: "snapshot screenshot capture screen attach shortcut",
+    projects: "project folder defaults model effort system prompt scope",
+    archived: "archived threads restore delete archive hidden",
     online: "provider cloud api key openai kilo remote internet service",
     tools: "mcp tools servers commands allow deny permissions integrations opencode plan autonomous agent mode approval timer countdown auto-accept terminal",
     web: "web search internet duckduckgo brave results",
     voice: "voice speech microphone dictation speak talk listen tts stt whisper",
     share: "share link token invite friend publish assistant",
-    integrations: "opencode bridge connect ide agent",
-    privacy: "privacy files folders index storage data delete forget local disk",
+    integrations: "opencode bridge connect ide agent browser computer use",
+    sourcecontrol: "source control git github gitlab hosts accounts commit review",
+    goatbot: "goatbot bot model status alerts mention",
+    decisions: "decision inbox questions deadline notify route quiet hours",
+    scheduled: "scheduled tasks automations prompt run schedule daily hourly",
+    privacy: "privacy files folders index storage data delete forget local disk telemetry consent memory sharing",
     backups: "backup restore export import snapshot history",
     activity: "activity log logs diagnostics requests engine output debug",
     developer: "developer flags experimental sampling system prompt raw features",
@@ -135,14 +162,27 @@
     settingsQuery.trim() ? sections.filter(searchHit) : sections,
   );
 
+  // Row-level results: every settings row registers a searchable id, so a
+  // query for "guest links" or "quiet hours" jumps straight to the row.
+  const rowResults = $derived(settingsQuery.trim() ? searchSettings(settingsQuery) : []);
+
+  const jumpToSetting = async (item: SettingsSearchItem) => {
+    settingsQuery = "";
+    selectSection(item.section);
+    await tick();
+    document.getElementById(`setting-${item.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const searchKeydown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       settingsQuery = "";
       return;
     }
     if (e.key === "Enter" && settingsQuery.trim()) {
-      const first = visibleSections[0];
-      if (first) selectSection(first.id);
+      const first = rowResults[0] ?? visibleSections[0];
+      if (!first) return;
+      if ("keywords" in first) void jumpToSetting(first as SettingsSearchItem);
+      else selectSection((first as { id: SettingsSection }).id);
     }
   };
 
@@ -208,6 +248,7 @@
   const themeTabs = [
     { value: "dark", label: "Dark" },
     { value: "light", label: "Light" },
+    { value: "system", label: "System" },
   ];
 
   // Starts where the user left Settings last time.
@@ -313,15 +354,40 @@ let flagsFetching = $state(false);
   const presetFor = (url: string) => cloudPresets.find((p) => p.base_url.replace(/\/+$/, "") === url.replace(/\/+$/, ""));
   let confirmation = $state<Confirmation | null>(null);
 
-  let theme = $state<"dark" | "light">(currentTheme());
+  let theme = $state<string>(currentThemeId());
+  let customThemes = $state<import("../lib/api/bindings").CustomTheme[]>([]);
 
-  const setTheme = async (value: "dark" | "light") => {
+  const setTheme = async (value: string) => {
     theme = value;
-    applyTheme(value);
+    applyThemeId(value, customThemes);
     try {
       await api.setTheme(value);
     } catch (e: unknown) {
       settingsNotice = errorMessage(e);
+    }
+  };
+
+  // Integrations summary: live counts, so the page is a real overview and
+  // not a list of links. Loaded when the section opens.
+  let integrationCounts = $state<{ mcp: number | null; web: number | null; voice: boolean | null }>({ mcp: null, web: null, voice: null });
+  let integrationsLoading = $state(false);
+
+  const loadIntegrations = async () => {
+    if (integrationsLoading) return;
+    integrationsLoading = true;
+    try {
+      const [servers, providers, voice] = await Promise.all([
+        api.mcpServers().catch(() => []),
+        api.webProviders().catch(() => []),
+        api.voiceSettings().catch(() => null),
+      ]);
+      integrationCounts = {
+        mcp: servers.filter((s) => s.enabled).length,
+        web: providers.filter((p) => !p.needs_key || p.key_set).length,
+        voice: voice ? voice.enabled : null,
+      };
+    } finally {
+      integrationsLoading = false;
     }
   };
 
@@ -336,7 +402,7 @@ let flagsFetching = $state(false);
     if (section === "activity") void loadAudits();
     if (section === "backups") void loadBackup();
     if (section === "about") void loadDiagnostics();
-    if (section === "integrations") void loadOpenCode();
+    if (section === "integrations") void loadOpenCode(), void loadIntegrations();
   };
 
 
@@ -817,10 +883,11 @@ let flagsFetching = $state(false);
       console.error(e);
     }
     try {
+      customThemes = await api.listCustomThemes();
       const stored = await api.getTheme();
-      if (stored === "light" || stored === "dark") {
+      if (stored) {
         theme = stored;
-        applyTheme(stored);
+        applyThemeId(stored, customThemes);
       }
     } catch (e: unknown) {
       failed.push(`theme (${errorMessage(e)})`);
@@ -866,8 +933,23 @@ let flagsFetching = $state(false);
       <span class="sr-only">Settings sections</span>
       {#if settingsQuery.trim()}
         <p class="px-3 pb-1 text-xs text-ink-500" role="status">
-          {visibleSections.length === 0 ? "No section matches" : `${visibleSections.length} ${visibleSections.length === 1 ? "section matches" : "sections match"}`}
+          {visibleSections.length === 0 && rowResults.length === 0 ? "No setting matches" : `${rowResults.length} ${rowResults.length === 1 ? "setting matches" : "settings match"}`}
         </p>
+      {/if}
+      {#if rowResults.length > 0}
+        <div class="mb-2 space-y-0.5" aria-label="Matching settings">
+          {#each rowResults as result (result.id)}
+            <button
+              type="button"
+              onclick={() => void jumpToSetting(result)}
+              class="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-ink-300 transition-colors hover:bg-veil/5 hover:text-ink-50"
+            >
+              <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-ink-500" />
+              <span class="min-w-0 flex-1 truncate">{result.title}</span>
+              <span class="shrink-0 text-xs text-ink-600">{allSections.find((s) => s.id === result.section)?.label}</span>
+            </button>
+          {/each}
+        </div>
       {/if}
       {#each (settingsQuery.trim() ? visibleSections : groupSections) as section (section.id)}
         <button
@@ -909,9 +991,9 @@ let flagsFetching = $state(false);
 
           <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Appearance</h3>
           <SettingsGroup>
-            <SettingsRow icon="sun" title="Theme" description="Dark is the default. Your choice is kept when you restart.">
+            <SettingsRow id="theme" icon="sun" title="Theme" description="Dark is the default, System follows the OS. Your choice is kept when you restart.">
               {#snippet control()}
-                <Tabs items={themeTabs} value={theme} onChange={(value) => { if (value === "dark" || value === "light") void setTheme(value); }} ariaLabel="Theme" />
+                <Tabs items={themeTabs} value={theme.startsWith("custom:") ? "dark" : theme} onChange={(value) => void setTheme(value)} ariaLabel="Theme" />
               {/snippet}
             </SettingsRow>
             <SettingsRow icon="sparkle" title="Accent" description="The color behind links, focus and live state. Contrast is kept for each one." class="border-t border-ink-800">
@@ -952,6 +1034,9 @@ let flagsFetching = $state(false);
               {/snippet}
             </SettingsRow>
           </SettingsGroup>
+
+          <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Custom themes</h3>
+          <CustomThemeEditor onThemeApplied={(id) => (theme = id)} />
 
           <NotificationsPanel />
 
@@ -1037,6 +1122,22 @@ let flagsFetching = $state(false);
           </SettingsGroup>
           <p class="mt-3 text-sm text-ink-400">Online providers are off until you add one. You can also add one straight from the chat's model menu. When they are on, a message goes online only when you pick an online model in the chat.</p>
         </div>
+      {:else if activeTab === "beta"}
+        <BetaSettings />
+      {:else if activeTab === "snapshots"}
+        <SnapshotsSettings />
+      {:else if activeTab === "projects"}
+        <ProjectsSettings />
+      {:else if activeTab === "archived"}
+        <ArchivedThreadsSettings />
+      {:else if activeTab === "sourcecontrol"}
+        <SourceControlSettings />
+      {:else if activeTab === "goatbot"}
+        <GoatBotSettings />
+      {:else if activeTab === "decisions"}
+        <DecisionInboxSettings />
+      {:else if activeTab === "scheduled"}
+        <ScheduledTasksSettings />
       {:else if activeTab === "online"}
         <div>
           <h2 class="text-xl font-semibold text-ink-50">Online providers</h2>
@@ -1151,6 +1252,35 @@ let flagsFetching = $state(false);
               {#if moduleOn("online")}<Button variant="secondary" onclick={() => { selectSection("online"); openAddProvider(); }}>Add a provider</Button>{/if}
             </div>
           </div>
+          <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Everything connected</h3>
+          <SettingsGroup>
+            <SettingsRow icon="wrench" title="MCP servers" description={integrationCounts.mcp === null ? "Tools the agent can call, over the Model Context Protocol." : `${integrationCounts.mcp} ${integrationCounts.mcp === 1 ? "server" : "servers"} switched on.`}>
+              {#snippet control()}
+                <Button variant="secondary" onclick={() => selectSection("tools")}>Open Tools</Button>
+              {/snippet}
+            </SettingsRow>
+            <SettingsRow icon="cloud" title="Online providers" description={cloud ? `${cloud.providers.length} ${cloud.providers.length === 1 ? "provider" : "providers"} saved${cloud.online_allowed ? ", online models on" : ", online models off"}.` : "Cloud chat models, with your own keys."} class="border-t border-ink-800">
+              {#snippet control()}
+                <Button variant="secondary" onclick={() => selectSection("online")}>Open providers</Button>
+              {/snippet}
+            </SettingsRow>
+            <SettingsRow icon="globe" title="Web search" description={integrationCounts.web === null ? "Search providers for the chat's web lookups." : `${integrationCounts.web} ${integrationCounts.web === 1 ? "provider" : "providers"} ready (free ones need no key).`} class="border-t border-ink-800">
+              {#snippet control()}
+                <Button variant="secondary" onclick={() => selectSection("web")}>Open Web search</Button>
+              {/snippet}
+            </SettingsRow>
+            <SettingsRow icon="mic" title="Voice" description={integrationCounts.voice === null ? "Dictation and read-aloud." : integrationCounts.voice ? "Voice input is on." : "Voice input is off."} class="border-t border-ink-800">
+              {#snippet control()}
+                <Button variant="secondary" onclick={() => selectSection("voice")}>Open Voice</Button>
+              {/snippet}
+            </SettingsRow>
+            <SettingsRow icon="globe" title="In-app browser" description="LocalAide's own browser tabs, for pages the chat opens." class="border-t border-ink-800">
+              {#snippet control()}
+                <Button variant="secondary" onclick={() => { screenRequest.screen = "browser"; screenRequest.tick += 1; }}>Open Browser</Button>
+              {/snippet}
+            </SettingsRow>
+            <SettingsRow icon="computer" title="Computer use" description="There is no computer-use agent in LocalAide: the agent runs tools only with your approval, from the chat." class="border-t border-ink-800" />
+          </SettingsGroup>
           <PluginPanels />
         </div>
       {:else if activeTab === "developer"}
@@ -1252,6 +1382,9 @@ let flagsFetching = $state(false);
               {#snippet control()}<StatusBadge label="Checked" tone="ok" dot />{/snippet}
             </SettingsRow>
           </SettingsGroup>
+
+          <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Onboarding choices</h3>
+          <OnboardingChoices />
 
           <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Storage</h3>
           <SettingsGroup>

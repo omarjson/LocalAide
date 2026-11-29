@@ -373,6 +373,89 @@ export interface AutomationsState {
   runs: AutomationRun[];
 }
 
+// Slice 4: beta switches, snapshots, custom themes, and stored config for
+// source control (slice 8), GoatBot (slice 6), decision inbox (slice 8)
+// and onboarding choices.
+
+/** How much of an agent's tool calls the transcript shows. */
+export type ToolCallVisibility = "showAll" | "hideSuccessful" | "hideAll" | "zen";
+
+export interface BetaSettings {
+  working_shelf: boolean;
+  tool_call_visibility: ToolCallVisibility;
+  guest_links_enabled: boolean;
+}
+
+export interface SnapshotSettings {
+  enabled: boolean;
+  shortcut: string;
+}
+
+export interface SnapshotSource {
+  id: string;
+  name: string;
+  thumbnail: string;
+}
+
+export interface SnapshotCapture {
+  source_id: string;
+  source_name: string;
+  data_url: string;
+  width: number;
+  height: number;
+}
+
+export interface CustomThemeColors {
+  bg: string;
+  surface: string;
+  text: string;
+  accent: string;
+}
+
+export interface CustomTheme {
+  id: string;
+  name: string;
+  base: "dark" | "light";
+  colors: CustomThemeColors;
+}
+
+export interface SourceControlHost {
+  id: string;
+  provider: string;
+  label: string;
+  base_url: string | null;
+  username: string | null;
+  /** Saved for slice 8; never shown back in full. */
+  token: string;
+}
+
+export interface SourceControlSettings {
+  hosts: SourceControlHost[];
+}
+
+export interface GoatBotSettings {
+  enabled: boolean;
+  model: string | null;
+  status_message: string;
+  alert_on_mention: boolean;
+  alert_on_error: boolean;
+}
+
+export interface DecisionInboxSettings {
+  notify_on_question: boolean;
+  notify_on_deadline: boolean;
+  route_to: "chat" | "notifications";
+  quiet_hours: boolean;
+  quiet_start: string;
+  quiet_end: string;
+}
+
+export interface OnboardingChoices {
+  /** null = not yet seen; "acknowledged" = read that nothing is collected. */
+  telemetry_consent: string | null;
+  memory_sharing: "local-only" | "off";
+}
+
 export interface ArtCraftPreset {
   id: string;
   name: string;

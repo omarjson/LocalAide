@@ -103,6 +103,15 @@ import type {
   ArtCraftPreset,
   Automation,
   AutomationsState,
+  BetaSettings,
+  SnapshotSettings,
+  SnapshotSource,
+  SnapshotCapture,
+  CustomTheme,
+  SourceControlSettings,
+  GoatBotSettings,
+  DecisionInboxSettings,
+  OnboardingChoices,
   McpServerSaveRequest,
   McpTool,
   LibraryStatus,
@@ -823,8 +832,83 @@ export class ApiClient {
     return invoke<string | null>("settings_theme");
   }
 
-  async setTheme(theme: "dark" | "light" | null): Promise<void> {
+  async setTheme(theme: string | null): Promise<void> {
     return invoke<void>("settings_set_theme", { theme });
+  }
+
+  // Slice 4: beta, snapshots, custom themes, source control, GoatBot,
+  // decision inbox, onboarding choices.
+
+  async getBeta(): Promise<BetaSettings> {
+    return invoke<BetaSettings>("beta_get");
+  }
+
+  async setBeta(patch: Partial<BetaSettings>): Promise<BetaSettings> {
+    return invoke<BetaSettings>("beta_set", { patch });
+  }
+
+  async snapshotSources(): Promise<SnapshotSource[]> {
+    return invoke<SnapshotSource[]>("snapshot_sources");
+  }
+
+  async captureSnapshot(sourceId?: string | null): Promise<SnapshotCapture> {
+    return invoke<SnapshotCapture>("snapshot_capture", { source_id: sourceId ?? null });
+  }
+
+  async getSnapshotSettings(): Promise<SnapshotSettings> {
+    return invoke<SnapshotSettings>("snapshot_settings_get");
+  }
+
+  async setSnapshotSettings(settings: Partial<SnapshotSettings>): Promise<SnapshotSettings> {
+    return invoke<SnapshotSettings>("snapshot_settings_set", { settings });
+  }
+
+  async listCustomThemes(): Promise<CustomTheme[]> {
+    return invoke<CustomTheme[]>("themes_list");
+  }
+
+  async saveCustomTheme(theme: CustomTheme): Promise<CustomTheme[]> {
+    return invoke<CustomTheme[]>("themes_save", { theme });
+  }
+
+  async deleteCustomTheme(id: string): Promise<CustomTheme[]> {
+    return invoke<CustomTheme[]>("themes_delete", { id });
+  }
+
+  async importCustomThemes(json: string): Promise<CustomTheme[]> {
+    return invoke<CustomTheme[]>("themes_import", { json });
+  }
+
+  async getSourceControl(): Promise<SourceControlSettings> {
+    return invoke<SourceControlSettings>("source_control_get");
+  }
+
+  async setSourceControl(settings: SourceControlSettings): Promise<SourceControlSettings> {
+    return invoke<SourceControlSettings>("source_control_set", { settings });
+  }
+
+  async getGoatBot(): Promise<GoatBotSettings> {
+    return invoke<GoatBotSettings>("goatbot_get");
+  }
+
+  async setGoatBot(settings: Partial<GoatBotSettings>): Promise<GoatBotSettings> {
+    return invoke<GoatBotSettings>("goatbot_set", { settings });
+  }
+
+  async getDecisionInbox(): Promise<DecisionInboxSettings> {
+    return invoke<DecisionInboxSettings>("decision_inbox_get");
+  }
+
+  async setDecisionInbox(settings: Partial<DecisionInboxSettings>): Promise<DecisionInboxSettings> {
+    return invoke<DecisionInboxSettings>("decision_inbox_set", { settings });
+  }
+
+  async getOnboarding(): Promise<OnboardingChoices> {
+    return invoke<OnboardingChoices>("onboarding_get");
+  }
+
+  async setOnboarding(choices: Partial<OnboardingChoices>): Promise<OnboardingChoices> {
+    return invoke<OnboardingChoices>("onboarding_set", { choices });
   }
 
   // Skills (saved prompt templates)

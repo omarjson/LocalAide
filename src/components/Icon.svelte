@@ -361,6 +361,32 @@
       <circle cx="18" cy="12" r="2" />
       <path d="M6 7v10M8 6c6 0 6 6 8 6M8 18c6 0 6-6 8-6" />
     `,
+    camera: `
+      <path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+      <circle cx="12" cy="13.5" r="3.5" />
+    `,
+    archive: `
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+      <path d="M10 13h4" />
+    `,
+    bot: `
+      <rect x="5" y="8" width="14" height="11" rx="2" />
+      <path d="M12 8V4M8 4h8" />
+      <circle cx="9.5" cy="13" r="0.5" />
+      <circle cx="14.5" cy="13" r="0.5" />
+      <path d="M9.5 16.5h5" />
+    `,
+    inbox: `
+      <path d="M4 13 6.5 5h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1-1-1z" />
+      <path d="M4 13h5l1.5 2.5h3L15 13h5" />
+    `,
+    git: `
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="6" cy="18" r="2.5" />
+      <circle cx="18" cy="8" r="2.5" />
+      <path d="M6 8.5v7M18 10.5c0 3-4 2.5-6.5 4.5" />
+    `,
   } as const;
 
   /** Every icon name is a registry key, so the two can never drift. */

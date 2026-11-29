@@ -7,7 +7,9 @@
   import { api, errorMessage } from "./lib/api/client";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
   import { formatBytes } from "./lib/format";
-  import { applyTheme, currentTheme } from "./lib/theme";
+  import { applyTheme, applyThemeId, currentTheme } from "./lib/theme";
+  import { loadBeta } from "./lib/beta.svelte";
+  import { setPendingSnapshot } from "./lib/snapshots.svelte";
   import { LEGAL_DOCS, legal, openLegal } from "./lib/legal.svelte";
   import { requestSettings, screenRequest } from "./lib/nav.svelte";
   import { loadDev, moduleOn, activeEffectFlags } from "./lib/dev.svelte";
@@ -331,6 +333,12 @@
         else stop = unlisten;
       })
       .catch(() => undefined);
+    // The global snapshot shortcut captures even outside the app: the
+    // image waits in the pending store until the active chat picks it up.
+    void listen<{ data_url: string; source_name: string; at: number }>("localaide:snapshot-captured", (event) => {
+      setPendingSnapshot(event.payload);
+      showToast("Snapshot captured — it joins the current chat.");
+    }).catch(() => undefined);
     return () => {
       closed = true;
       stop?.();
@@ -531,13 +539,15 @@
   onMount(() => {
     void (async () => {
       try {
-        const theme = await api.getTheme();
-        if (theme === "light" || theme === "dark") {
-          applyTheme(theme);
-        }
+        const [theme, customThemes] = await Promise.all([
+          api.getTheme(),
+          api.listCustomThemes().catch(() => []),
+        ]);
+        if (theme) applyThemeId(theme, customThemes);
       } catch (e: unknown) {
         console.error("Theme could not load", e);
       }
+      void loadBeta();
       await loadDev();
       void applyScale();
       await loadThreads();

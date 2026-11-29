@@ -14,9 +14,19 @@ export type SettingsSectionId =
   | "backups"
   | "activity"
   | "developer"
-  | "about";
+  | "about"
+  | "beta"
+  | "snapshots"
+  | "projects"
+  | "archived"
+  | "sourcecontrol"
+  | "goatbot"
+  | "decisions"
+  | "scheduled";
 
-export const screenRequest = $state<{ screen: "settings" | "models" | null; tick: number }>({ screen: null, tick: 0 });
+import type { ScreenId } from "./screens";
+
+export const screenRequest = $state<{ screen: ScreenId | null; tick: number }>({ screen: null, tick: 0 });
 
 export const settingsRequest = $state<{ section: SettingsSectionId | null; checkUpdates: boolean; tick: number }>({
   section: null,
