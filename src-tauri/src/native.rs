@@ -397,7 +397,8 @@ pub fn saved_scale() -> f64 {
 /// Applies a zoom factor to every live webview window. Per-window errors
 /// are logged, never fatal: one stuck window must not block the rest.
 pub fn apply_zoom(app: &AppHandle, scale: f64) {
-    for window in app.webview_windows() {
+    // webview_windows answers (label, window) pairs.
+    for (_label, window) in app.webview_windows() {
         if let Err(e) = window.set_zoom(scale) {
             eprintln!(
                 "[localaide] could not set the zoom on window {}: {e}",
@@ -435,7 +436,7 @@ pub fn create_splash_window(app: &AppHandle) {
     let built = tauri::webview::WebviewWindowBuilder::new(
         app,
         "splash",
-        tauri::webview::WebviewUrl::App("splash.html".into()),
+        tauri::WebviewUrl::App("splash.html".into()),
     )
     .inner_size(360.0, 220.0)
     .resizable(false)
@@ -486,7 +487,7 @@ pub fn create_popout_window(app: &AppHandle, thread_id: &str) -> Result<(), Stri
     let window = tauri::webview::WebviewWindowBuilder::new(
         app,
         label,
-        tauri::webview::WebviewUrl::App("index.html".into()),
+        tauri::WebviewUrl::App("index.html".into()),
     )
     .inner_size(900.0, 640.0)
     .min_inner_size(640.0, 420.0)
@@ -528,7 +529,7 @@ pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
     let window = tauri::webview::WebviewWindowBuilder::new(
         app,
         "main",
-        tauri::webview::WebviewUrl::App("index.html".into()),
+        tauri::WebviewUrl::App("index.html".into()),
     )
     .inner_size(1024.0, 720.0)
     .min_inner_size(800.0, 560.0)
