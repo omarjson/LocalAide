@@ -431,8 +431,11 @@ jobs:
           fi
           if command -v 7z >/dev/null 2>&1; then
             listing=$(7z l "$exe")
-            echo "$listing" | grep -q "node.exe" || { echo "::error title=bundle::node.exe is not inside the installer."; exit 1; }
-            echo "$listing" | grep -q "sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the installer."; exit 1; }
+            # Plain string tests, not echo | grep -q: under pipefail a
+            # streaming grep -q that exits on the first match kills its
+            # producer with SIGPIPE and fails the step spuriously.
+            [[ "$listing" == *"node.exe"* ]] || { echo "::error title=bundle::node.exe is not inside the installer."; exit 1; }
+            [[ "$listing" == *"sidecar.mjs"* ]] || { echo "::error title=bundle::electron/sidecar.mjs is not inside the installer."; exit 1; }
             echo "Installer contents carry node.exe and sidecar.mjs."
           else
             echo "::warning::7-Zip is not on this runner, so the installer contents were not listed; the size check above is the guard."
@@ -528,16 +531,18 @@ jobs:
           done
           chmod +x "$appimage"
           "$appimage" --appimage-extract > /dev/null
+          # List to files first, then grep the files: piping a streaming
+          # producer into grep -q under pipefail fails spuriously — grep
+          # exits on the first match, the producer dies of SIGPIPE, and
+          # pipefail reports the producer's nonzero status as a failure.
+          find squashfs-root \( -name node -o -name sidecar.mjs -o -name LICENSE \) -type f > appimage-files.txt
           for name in node sidecar.mjs LICENSE; do
-            find squashfs-root -name "$name" -type f | grep -q . || { echo "::error title=bundle::Missing in the AppImage: $name"; exit 1; }
+            grep -q "/$name\$" appimage-files.txt || { echo "::error title=bundle::Missing in the AppImage: $name"; exit 1; }
           done
-          # Match by basename: the .deb lays resources out under
-          # /usr/lib/localaide/ without a "resources/" segment, so a
-          # "resources/node" pattern never matches even though node is
-          # inside (the 52.8 MB .deb proves it — the shell alone is ~12 MB).
-          dpkg-deb -c "$deb"
-          dpkg-deb -c "$deb" | grep -q "/node$" || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
-          dpkg-deb -c "$deb" | grep -q "sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
+          dpkg-deb -c "$deb" > deb-list.txt
+          echo "deb contents: $(wc -l < deb-list.txt) entries"
+          grep -q "/node\$" deb-list.txt || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
+          grep -q "sidecar.mjs" deb-list.txt || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
           echo "AppImage and .deb both carry node and sidecar.mjs."
 
       - name: Upload Artifacts
