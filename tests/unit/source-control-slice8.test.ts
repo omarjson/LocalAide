@@ -140,7 +140,16 @@ test("discover: this repo's own remotes parse to omarjson/LocalAide", async () =
   assert.equal(found.identity?.owner, "omarjson");
   assert.equal(found.identity?.repo, "LocalAide");
   assert.equal(found.provider_guess, "github");
-  assert.ok(found.branch);
+  // CI checks out a tag (detached HEAD), so there is no current branch
+  // there; on a normal checkout it is the checked-out branch. Assert the
+  // reported branch matches HEAD's real state either way.
+  let expectedBranch = null;
+  try {
+    expectedBranch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { encoding: "utf8", cwd: process.cwd() }).trim() || null;
+  } catch {
+    expectedBranch = null;
+  }
+  assert.equal(found.branch, expectedBranch);
   assert.ok(found.remotes.some((r) => r.name === "origin"));
   await assert.rejects(() => sourceControl.scDiscover("/definitely/not/a/folder"), /does not exist/);
 });
