@@ -154,20 +154,57 @@ export async function getVersion(): Promise<string> {
 export function getCurrentWindow() {
   const local = bridge();
   const noop = async () => undefined;
+  const onResized = async (cb: () => void) => {
+    if (typeof window === "undefined") return () => undefined;
+    const onResize = () => cb();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  };
+  const onCloseRequested = async () => () => undefined;
+  if (local) {
+    return {
+      label: "main",
+      minimize: () => local.window.minimize(),
+      toggleMaximize: () => local.window.toggleMaximize(),
+      close: () => local.window.close(),
+      destroy: () => local.window.close(),
+      isMaximized: async () => local.window.isMaximized(),
+      onResized,
+      onCloseRequested,
+    };
+  }
+  // Real Tauri (no Electron bridge): the same controls through Tauri's
+  // core window plugin. Without this the title-bar buttons are dead, since
+  // the bridge is the only other path to them.
+  const internals = globals().__TAURI_INTERNALS__;
+  if (internals) {
+    const winInvoke = (cmd: string) => internals.invoke(cmd, { label: "main" });
+    return {
+      label: "main",
+      minimize: () => winInvoke("plugin:window|minimize"),
+      toggleMaximize: () => winInvoke("plugin:window|toggle_maximize"),
+      close: () => winInvoke("plugin:window|close"),
+      destroy: () => winInvoke("plugin:window|close"),
+      isMaximized: async () => {
+        try {
+          return (await winInvoke("plugin:window|is_maximized")) === true;
+        } catch {
+          return false;
+        }
+      },
+      onResized,
+      onCloseRequested,
+    };
+  }
   return {
     label: "main",
-    minimize: () => local?.window.minimize() ?? noop(),
-    toggleMaximize: () => local?.window.toggleMaximize() ?? noop(),
-    close: () => local?.window.close() ?? noop(),
-    destroy: () => local?.window.close() ?? noop(),
-    isMaximized: async () => (local ? local.window.isMaximized() : false),
-    onResized: async (cb: () => void) => {
-      if (typeof window === "undefined") return () => undefined;
-      const onResize = () => cb();
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
-    },
-    onCloseRequested: async () => () => undefined,
+    minimize: () => noop(),
+    toggleMaximize: () => noop(),
+    close: () => noop(),
+    destroy: () => noop(),
+    isMaximized: async () => false,
+    onResized,
+    onCloseRequested,
   };
 }
 
@@ -185,6 +222,34 @@ export function getCurrentWebview() {
       handler: (event: { payload: { type: string; paths?: string[]; position?: { x: number; y: number } } }) => void,
     ) => {
       if (typeof window === "undefined") return () => undefined;
+      // Real Tauri (no Electron bridge): the webview emits drag events with
+      // real file paths, so dropped files attach. The DOM branch below can
+      // only see File objects, whose paths need the bridge.
+      if (!bridge() && globals().__TAURI_INTERNALS__) {
+        const unlistens: Array<() => void> = [];
+        const on = async (name: string, type: string) => {
+          const off = await listen<{ paths?: string[]; position?: { x: number; y: number } }>(
+            name,
+            (event) => {
+              handler({
+                payload: {
+                  type,
+                  paths: event.payload.paths ?? [],
+                  position: event.payload.position,
+                },
+              });
+            },
+          );
+          unlistens.push(off);
+        };
+        await on("tauri://drag-enter", "enter");
+        await on("tauri://drag-over", "over");
+        await on("tauri://drag-drop", "drop");
+        await on("tauri://drag-leave", "leave");
+        return () => {
+          for (const off of unlistens) off();
+        };
+      }
       const pathOf = (file: File): string => {
         const local = bridge();
         try {

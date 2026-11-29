@@ -1,0 +1,26 @@
+[package]
+name = "localaide"
+version = "0.2.5"
+description = "Local-first AI desktop assistant (Tauri shell + Node sidecar)"
+authors = ["omar"]
+license = "MIT"
+repository = "https://github.com/omarjson/LocalAide"
+edition = "2021"
+rust-version = "1.90"
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# protocol-asset is required by the assetProtocol section in tauri.conf.json
+# (tauri-build errors when the config and the Cargo features disagree).
+tauri = { version = "=2.12.5", features = ["protocol-asset"] }
+# rustls, not native-tls: no OpenSSL dev headers needed on any platform.
+# The shell only ever talks to the sidecar on 127.0.0.1, so no TLS is used.
+reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls"] }
