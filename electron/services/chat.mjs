@@ -12,7 +12,8 @@ import { buildBody, complete, effortOf, readStream, thinkingAllowance, ToolCallA
 import { localEndpoint } from "./engine.mjs";
 import { recordUsage } from "./usage.mjs";
 import { appendMessage, ensureThread, readThread } from "./threads.mjs";
-import { memoryContext } from "./memory.mjs";
+import { memoryContextDetail } from "./memory.mjs";
+import { subagentStart, subagentStep, subagentFinish } from "./subagents.mjs";
 import { modeOf, composeSystemPrompt, composeCompactSystemPrompt, toolGuidance } from "./modes.mjs";
 import { learnSkill } from "./skills.mjs";
 import { specsForChat, runChatTool } from "./mcp.mjs";
@@ -189,8 +190,18 @@ async function runChat(req, { job, emit, controller }) {
   };
 
   // Autonomous gathers sources on its own; the other modes follow the switches.
+  // Slice 6: memory settings gate recall — off, or agent access "none",
+  // means the agent sees no memory at all; "read" sees it but may not save.
+  const memorySettings = loadConfig().memory_settings ?? {};
+  const memoryAccess = ["none", "read", "read_write"].includes(memorySettings.agent_access)
+    ? memorySettings.agent_access
+    : "read_write";
+  const memoryOn = memorySettings.enabled !== false && memoryAccess !== "none";
+  const memoryLimit = Number.isInteger(memorySettings.per_turn_limit)
+    ? Math.min(20, Math.max(0, memorySettings.per_turn_limit))
+    : 5;
   const useWeb = req.use_web === true || mode.gathers_web === true;
-  const useRecall = req.use_recall !== false && (cfg.developer?.modules?.memory ?? true);
+  const useRecall = memoryOn && req.use_recall !== false && (cfg.developer?.modules?.memory ?? true);
   const useFiles = req.use_files !== false;
   const useSkills = req.use_skills !== false && (cfg.developer?.modules?.skills ?? true);
   const useShell = req.use_shell === true;
@@ -198,6 +209,10 @@ async function runChat(req, { job, emit, controller }) {
   const allowedTools = Array.isArray(req.allowed_tools) ? req.allowed_tools : [];
 
   const toolNames = toolsFor({ useWeb, useRecall, useFiles, useSkills, useShell, useSubagents });
+  if (memoryAccess !== "read_write") {
+    const at = toolNames.indexOf("save_note");
+    if (at >= 0) toolNames.splice(at, 1);
+  }
   const tools = schemasFor(toolNames);
 
   // The user's MCP servers add their tools to the offer. A server that
@@ -214,10 +229,28 @@ async function runChat(req, { job, emit, controller }) {
   }
 
   // The notes and documents worth showing the model before it answers.
-  const recall = useRecall ? await memoryContext(String(req.message ?? "")) : "";
+  // Slice 6: the per-turn memory inspector — the UI shows exactly which
+  // memories this turn was given, capped by the memory settings limit.
+  const recallDetail = useRecall
+    ? memoryContextDetail(String(req.message ?? ""), memoryLimit)
+    : { text: "", supplied: [] };
+  const recall = recallDetail.text;
+  if (recallDetail.supplied.length > 0) {
+    emit({ type: "memory_used", payload: { supplied: recallDetail.supplied, limit: memoryLimit, access: memoryAccess } });
+  }
+  // Built-in provider skills the message names (slice 6, row 14).
+  let builtinSkills = "";
+  if (useSkills) {
+    try {
+      const slice6 = await import("./slice6.mjs");
+      builtinSkills = slice6.builtinSkillContext(String(req.message ?? ""));
+    } catch {
+      /* built-in skills are best effort; the chat must not fail for them */
+    }
+  }
 
   const userPrompt = String(req.system_prompt ?? cfg.chat_system_prompt ?? "").trim();
-  let context = recall;
+  let context = [recall, builtinSkills].filter(Boolean).join("\n\n");
   if (req.now) context = `${context ? `${context}\n\n` : ""}[Today is ${req.now}.]`;
   const compact = cfg.use_compact_prompt === true && target.local;
   let systemPrompt = (compact ? composeCompactSystemPrompt : composeSystemPrompt)(userPrompt, mode, context);
@@ -544,7 +577,7 @@ async function runChat(req, { job, emit, controller }) {
 
       // A subagent works on one self-contained job and reports back.
       if (call.name === "subagent") {
-        const result = await runSubagent(target, call, args, emit, controller.signal);
+        const result = await runSubagent(target, call, args, emit, controller.signal, req.thread_id ?? null);
         emit({
           type: "tool_result",
           payload: { id: call.id, ok: result.ok, summary: result.summary, output: result.output },
@@ -616,9 +649,12 @@ function finishRun(
 }
 
 /** Hands one self-contained job to a helper that works on its own. */
-async function runSubagent(target, call, args, emit, signal) {
-  const step = (text, tokens) =>
+async function runSubagent(target, call, args, emit, signal, parentThreadId = null) {
+  subagentStart({ id: call.id, parentThreadId, title: String(args.title ?? "Subagent"), task: String(args.task ?? "") });
+  const step = (text, tokens) => {
+    subagentStep(call.id, text);
     emit({ type: "subagent_step", payload: { id: call.id, step: text, ...(tokens !== undefined ? { tokens } : {}) } });
+  };
   step(`Starting: ${String(args.title ?? "a subtask")}`);
   const result = await complete(target.url, {
     bearer: target.bearer,
@@ -640,11 +676,13 @@ async function runSubagent(target, call, args, emit, signal) {
   });
   const tokens = (result.usage.prompt ?? 0) + (result.usage.completion ?? 0);
   step("Reporting back", tokens || undefined);
-  return {
+  const out = {
     ok: true,
     summary: String(args.title ?? "Subagent finished"),
     output: result.content.trim() || "The helper had nothing to report.",
   };
+  subagentFinish(call.id, { summary: out.summary, output: out.output, ok: true });
+  return out;
 }
 
 /** Titles and one-line helpers, on whatever model is loaded. */

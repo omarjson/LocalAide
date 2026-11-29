@@ -42,6 +42,7 @@
   import UsageScreen from "./screens/UsageScreen.svelte";
   import FleetScreen from "./screens/FleetScreen.svelte";
   import AutomationsScreen from "./screens/AutomationsScreen.svelte";
+  import BotScreen from "./screens/BotScreen.svelte";
   import SidebarChats from "./components/SidebarChats.svelte";
   import SidebarActivity from "./components/SidebarActivity.svelte";
   import BrowserScreen from "./screens/BrowserScreen.svelte";
@@ -54,8 +55,8 @@
   import { applyScale, nudgeScale } from "./lib/scale.svelte";
   import type { EngineDownloadEvent, SessionHit, UpdateCheckResponse } from "./lib/api/bindings";
 
-  type Screen = ScreenId | "setup" | "skills";
-  type NavId = ScreenId | "skills";
+  type Screen = ScreenId | "setup" | "skills" | "bots";
+  type NavId = ScreenId | "skills" | "bots";
   const activeFlags = $derived(activeEffectFlags());
 
   // Null until startup decides: returning users with a downloaded model go
@@ -404,6 +405,7 @@
       run: () => { navigate(s.id); },
     })),
     { id: "skills", label: "Skills", icon: "skills", group: "Go to", run: () => navigate("skills") },
+    { id: "bots", label: "Bots", icon: "bot", group: "Go to", run: () => navigate("bots") },
     { id: "new-chat", label: "New chat", hint: `${mod}N`, icon: "plus", group: "Actions", run: () => { if (navigate("chat")) newChat(chats.activeFolder); } },
     { id: "sidebar", label: "Collapse or expand the sidebar", hint: `${mod}B`, icon: "sidebar", group: "Actions", run: toggleSidebar },
     { id: "activity", label: "Sidebar activity view", hint: `${mod}Alt+U`, icon: "bell", group: "Actions", run: toggleActivity },
@@ -737,6 +739,7 @@
         {#if s.id !== "settings" && navVisible(s.id)}{@render navItem(s.id, s.label, s.icon)}{/if}
       {/each}
       {#if navVisible("skills")}{@render navItem("skills", "Skills", "skills")}{/if}
+      {#if navVisible("bots")}{@render navItem("bots", "Bots", "bot")}{/if}
       {#if showLabels && screen !== "setup"}
         <div class="mt-2 border-t border-ink-800">
           {#if activityView}
@@ -818,6 +821,8 @@
         <MemoryScreen />
       {:else if screen === "skills"}
         <SkillsScreen />
+      {:else if screen === "bots"}
+        <BotScreen />
       {:else if screen === "models"}
         <ModelManagerScreen />
       {:else if screen === "automations"}

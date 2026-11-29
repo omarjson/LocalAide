@@ -103,6 +103,23 @@ import type {
   ArtCraftPreset,
   Automation,
   AutomationsState,
+  MemorySettings,
+  MemoryImportProfile,
+  MemoryImportResult,
+  MemoryRevert,
+  NoteAttachment,
+  UsagePriceRow,
+  UsageLimits,
+  UsageSpend,
+  WebhooksState,
+  WebhookCreated,
+  BotsState,
+  Bot,
+  BotPackage,
+  BotMemory,
+  BotTask,
+  SkillSourceRow,
+  SubagentRow,
   BetaSettings,
   SnapshotSettings,
   SnapshotSource,
@@ -734,6 +751,212 @@ export class ApiClient {
 
   async searchMemories(query: string): Promise<SearchResultDoc[]> {
     return invoke<SearchResultDoc[]>("memory_search", { query });
+  }
+
+  // Slice 6: memory settings, import, sync, note work, attachments
+  async memorySettingsGet(): Promise<MemorySettings> {
+    return invoke<MemorySettings>("memory_settings_get");
+  }
+
+  async memorySettingsSet(settings: MemorySettings): Promise<MemorySettings> {
+    return invoke<MemorySettings>("memory_settings_set", { settings });
+  }
+
+  async memoryImportDiscover(): Promise<MemoryImportProfile[]> {
+    return invoke<MemoryImportProfile[]>("memory_import_discover");
+  }
+
+  async memoryImportRun(format: string, root: string, indices?: number[]): Promise<MemoryImportResult> {
+    return invoke<MemoryImportResult>("memory_import_run", { format, root, indices: indices ?? null });
+  }
+
+  async memorySyncPush(nodeId: string): Promise<{ node: string; accepted: { title: string; action: string }[]; conflicts: { title: string; kept: string; revert_days: number }[] }> {
+    return invoke("memory_sync_push", { nodeId });
+  }
+
+  async memorySyncPull(nodeId: string): Promise<{ node: string; accepted: { title: string; action: string }[]; conflicts: { title: string; kept: string; revert_days: number }[] }> {
+    return invoke("memory_sync_pull", { nodeId });
+  }
+
+  async memoryRevertsList(): Promise<MemoryRevert[]> {
+    return invoke<MemoryRevert[]>("memory_reverts_list");
+  }
+
+  async memoryRevertRestore(id: number): Promise<MemoryNote> {
+    return invoke<MemoryNote>("memory_revert_restore", { id });
+  }
+
+  async noteStartWork(path: string): Promise<{ thread_id: string; note: MemoryNote }> {
+    return invoke("note_start_work", { path });
+  }
+
+  async noteLinks(path: string): Promise<string[]> {
+    return invoke<string[]>("note_links", { path });
+  }
+
+  async noteLink(path: string, threadId: string): Promise<string[]> {
+    return invoke<string[]>("note_link", { path, threadId });
+  }
+
+  async noteUnlink(path: string, threadId: string): Promise<string[]> {
+    return invoke<string[]>("note_unlink", { path, threadId });
+  }
+
+  async noteSetStatus(path: string, status: string): Promise<MemoryNote> {
+    return invoke<MemoryNote>("note_set_status", { path, status });
+  }
+
+  async noteAttachmentsList(path: string): Promise<NoteAttachment[]> {
+    return invoke<NoteAttachment[]>("note_attachments_list", { path });
+  }
+
+  async noteAttachmentAdd(path: string, name: string, dataBase64: string): Promise<NoteAttachment> {
+    return invoke<NoteAttachment>("note_attachment_add", { path, name, data: dataBase64 });
+  }
+
+  async noteAttachmentRemove(path: string, name: string): Promise<NoteAttachment[]> {
+    return invoke<NoteAttachment[]>("note_attachment_remove", { path, name });
+  }
+
+  async memoryUpdateChecked(path: string, content: string, tags: string[] | null, expectedModified: number): Promise<MemoryNote> {
+    return invoke<MemoryNote>("memory_update_checked", { path, content, tags, expected_modified: expectedModified });
+  }
+
+  async memorySummarizeThread(threadId: string): Promise<string> {
+    return invoke<string>("memory_summarize_thread", { threadId });
+  }
+
+  // Slice 6: usage prices, limits, spend
+  async usagePricesGet(): Promise<UsagePriceRow[]> {
+    return invoke<UsagePriceRow[]>("usage_prices_get");
+  }
+
+  async usagePricesSet(prices: UsagePriceRow[]): Promise<UsagePriceRow[]> {
+    return invoke<UsagePriceRow[]>("usage_prices_set", { prices });
+  }
+
+  async usageLimitsGet(): Promise<UsageLimits> {
+    return invoke<UsageLimits>("usage_limits_get");
+  }
+
+  async usageLimitsSet(limits: UsageLimits): Promise<UsageLimits> {
+    return invoke<UsageLimits>("usage_limits_set", { limits });
+  }
+
+  async usageSpend(days = 30, prices: Record<string, ModelPrice> = {}): Promise<UsageSpend> {
+    return invoke<UsageSpend>("usage_spend", { days, prices });
+  }
+
+  // Slice 6: webhooks
+  async webhooksList(): Promise<WebhooksState> {
+    return invoke<WebhooksState>("webhooks_list");
+  }
+
+  async webhookCreate(trigger: { automation_id: string; filters?: { path: string; op: string; value: string | null }[]; dedupe_key?: string | null }): Promise<WebhookCreated> {
+    return invoke<WebhookCreated>("webhook_create", { trigger });
+  }
+
+  async webhookDelete(id: string): Promise<WebhooksState> {
+    return invoke<WebhooksState>("webhook_delete", { id });
+  }
+
+  async webhookSetEnabled(id: string, enabled: boolean): Promise<WebhooksState> {
+    return invoke<WebhooksState>("webhook_set_enabled", { id, enabled });
+  }
+
+  // Slice 6: bots and bot tasks
+  async botsList(): Promise<BotsState> {
+    return invoke<BotsState>("bots_list");
+  }
+
+  async botSave(bot: Partial<Bot> & { name: string }): Promise<BotsState> {
+    return invoke<BotsState>("bot_save", { bot });
+  }
+
+  async botFromTemplate(templateId: string): Promise<BotsState> {
+    return invoke<BotsState>("bot_from_template", { templateId });
+  }
+
+  async botHide(id: string, hidden: boolean): Promise<BotsState> {
+    return invoke<BotsState>("bot_hide", { id, hidden });
+  }
+
+  async botDelete(id: string): Promise<BotsState> {
+    return invoke<BotsState>("bot_delete", { id });
+  }
+
+  async botRestore(id: string): Promise<BotsState> {
+    return invoke<BotsState>("bot_restore", { id });
+  }
+
+  async botPackageExport(id: string): Promise<BotPackage> {
+    return invoke<BotPackage>("bot_package_export", { id });
+  }
+
+  async botPackageImport(pkg: BotPackage): Promise<BotsState> {
+    return invoke<BotsState>("bot_package_import", { package: pkg });
+  }
+
+  async botOpenThread(id: string): Promise<{ thread_id: string; bot: Bot }> {
+    return invoke("bot_open_thread", { id });
+  }
+
+  async botReply(id: string, threadId: string, message: string): Promise<{ answer: string; bot: { id: string; name: string } }> {
+    return invoke("bot_reply", { id, threadId, message });
+  }
+
+  async botMemoryGet(id: string): Promise<BotMemory> {
+    return invoke<BotMemory>("bot_memory_get", { id });
+  }
+
+  async botMemoryWrite(id: string, scope: "this" | "all", content: string): Promise<BotMemory> {
+    return invoke<BotMemory>("bot_memory_write", { id, scope, content });
+  }
+
+  async botMemoryForget(id: string, scope: "this" | "all"): Promise<BotMemory> {
+    return invoke<BotMemory>("bot_memory_forget", { id, scope });
+  }
+
+  async botTasksList(botId?: string | null): Promise<BotTask[]> {
+    return invoke<BotTask[]>("bot_tasks_list", { botId: botId ?? null });
+  }
+
+  async botTaskCreate(task: { bot_id: string; title: string; body?: string }): Promise<BotTask[]> {
+    return invoke<BotTask[]>("bot_task_create", { task });
+  }
+
+  async botTaskSet(task: { id: string; status?: string; pinned?: boolean; snoozed_until?: number | null }): Promise<BotTask[]> {
+    return invoke<BotTask[]>("bot_task_set", { task });
+  }
+
+  async botTaskSnooze(id: string, until: number | null): Promise<BotTask[]> {
+    return invoke<BotTask[]>("bot_task_snooze", { id, until });
+  }
+
+  async botTaskRetry(id: string): Promise<{ task: BotTask; answer: string; ms: number }> {
+    return invoke("bot_task_retry", { id });
+  }
+
+  async threadAutomations(threadId: string): Promise<Automation[]> {
+    return invoke<Automation[]>("thread_automations", { threadId });
+  }
+
+  // Slice 6: skill sources/scopes + provider built-in skills
+  async skillSourcesScopes(): Promise<SkillSourceRow[]> {
+    return invoke<SkillSourceRow[]>("skill_sources_scopes");
+  }
+
+  async providerSkillSet(driver: string, skill: string, enabled: boolean): Promise<SkillSourceRow[]> {
+    return invoke<SkillSourceRow[]>("provider_skill_set", { driver, skill, enabled });
+  }
+
+  // Slice 6: running subagents
+  async subagentsList(): Promise<SubagentRow[]> {
+    return invoke<SubagentRow[]>("subagents_list");
+  }
+
+  async subagentPromote(id: string): Promise<{ thread_id: string; title: string }> {
+    return invoke("subagent_promote", { id });
   }
 
   // Safe Tools & Sandbox

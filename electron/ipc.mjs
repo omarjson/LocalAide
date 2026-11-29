@@ -49,6 +49,7 @@ import * as backup from "./services/backup.mjs";
 import * as rerank from "./services/rerank.mjs";
 import * as slice4 from "./services/slice4.mjs";
 import * as slice5 from "./services/slice5.mjs";
+import * as slice6 from "./services/slice6.mjs";
 import * as drivers from "./services/drivers.mjs";
 import * as fleet from "./services/fleet.mjs";
 import * as headless from "./services/headless.mjs";
@@ -1143,6 +1144,71 @@ const commands = {
   automations_save: guard(async (args) => automations.automationsSave(args.automation)),
   automations_delete: guard(async (args) => automations.automationsDelete(args.id)),
   automations_run_now: guard(async (args) => automations.automationsRunNow(args.id)),
+  thread_automations: guard(async (args) => slice6.threadAutomations(String(args.threadId ?? ""))),
+
+  // Slice 6: memory / notes / usage / bots / webhooks / skills / subagents
+  memory_settings_get: guard(async () => slice6.memorySettings()),
+  memory_settings_set: guard(async (args) => slice6.setMemorySettings(args.settings ?? {})),
+  memory_import_discover: guard(async () => slice6.discoverMemoryImports()),
+  memory_import_run: guard(async (args) => slice6.importMemories(args ?? {})),
+  memory_sync_push: guard(async (args) => slice6.memorySyncPush(String(args.nodeId ?? ""))),
+  memory_sync_pull: guard(async (args) => slice6.memorySyncPull(String(args.nodeId ?? ""))),
+  memory_reverts_list: guard(async () => slice6.syncRevertList()),
+  memory_revert_restore: guard(async (args) => slice6.syncRevertRestore(Number(args.id))),
+  note_start_work: guard(async (args) => slice6.noteStartWork(String(args.path ?? ""), args.threadId ?? null)),
+  note_links: guard(async (args) => slice6.noteLinks(String(args.path ?? ""))),
+  note_link: guard(async (args) => slice6.noteLink(String(args.path ?? ""), args.threadId ?? "")),
+  note_unlink: guard(async (args) => slice6.noteUnlink(String(args.path ?? ""), args.threadId ?? "")),
+  note_set_status: guard(async (args) => slice6.noteSetStatus(String(args.path ?? ""), String(args.status ?? ""))),
+  note_attachments_list: guard(async (args) => slice6.noteAttachmentsList(String(args.path ?? ""))),
+  note_attachment_add: guard(async (args) => slice6.noteAttachmentAdd(String(args.path ?? ""), String(args.name ?? ""), String(args.data ?? ""))),
+  note_attachment_remove: guard(async (args) => slice6.noteAttachmentRemove(String(args.path ?? ""), String(args.name ?? ""))),
+  memory_update_checked: guard(async (args) => slice6.noteUpdateChecked(args ?? {})),
+  memory_summarize_thread: guard(async (args) => {
+    const { loadThread } = await import("./services/threads.mjs");
+    const { quickAnswer } = await import("./services/chat.mjs");
+    const messages = loadThread(String(args.threadId ?? ""));
+    if (!messages.length) throw AppError.invalidInput("That conversation is empty.");
+    const settings = slice6.memorySettings();
+    const target = settings.model ? slice6.resolveBotTarget(settings.model) : {};
+    const text = messages.map((m) => `${m.role}: ${String(m.content ?? "").slice(0, 2000)}`).join("\n").slice(0, 12000);
+    const summary = await quickAnswer(
+      `Summarize this conversation as one memory note. Keep facts the user would want remembered later; drop small talk. Reply with the note text only, no title.\n\n${text}`,
+      { maxTokens: 800, system: "You write short, factual memory notes.", ...target },
+    );
+    return summary;
+  }),
+  usage_prices_get: guard(async () => slice6.usagePrices()),
+  usage_prices_set: guard(async (args) => slice6.setUsagePrices(args.prices ?? [])),
+  usage_limits_get: guard(async () => slice6.usageLimits()),
+  usage_limits_set: guard(async (args) => slice6.setUsageLimits(args.limits ?? {})),
+  usage_spend: guard(async (args) => slice6.usageSpend(Number(args.days ?? 30), args.prices ?? {})),
+  webhooks_list: guard(async () => slice6.webhookList()),
+  webhook_create: guard(async (args) => slice6.webhookCreate(args.trigger ?? {})),
+  webhook_delete: guard(async (args) => slice6.webhookDelete(String(args.id ?? ""))),
+  webhook_set_enabled: guard(async (args) => slice6.webhookSetEnabled(String(args.id ?? ""), args.enabled === true)),
+  bots_list: guard(async () => slice6.botsList()),
+  bot_save: guard(async (args) => slice6.botSave(args.bot ?? {})),
+  bot_from_template: guard(async (args) => slice6.botFromTemplate(String(args.templateId ?? ""))),
+  bot_hide: guard(async (args) => slice6.botHide(String(args.id ?? ""), args.hidden === true)),
+  bot_delete: guard(async (args) => slice6.botDelete(String(args.id ?? ""))),
+  bot_restore: guard(async (args) => slice6.botRestore(String(args.id ?? ""))),
+  bot_package_export: guard(async (args) => slice6.botPackageExport(String(args.id ?? ""))),
+  bot_package_import: guard(async (args) => slice6.botPackageImport(args.package ?? {})),
+  bot_open_thread: guard(async (args) => slice6.botOpenThread(String(args.id ?? ""))),
+  bot_reply: guard(async (args) => slice6.botReply(String(args.id ?? ""), String(args.threadId ?? ""), String(args.message ?? ""))),
+  bot_memory_get: guard(async (args) => slice6.botMemory(String(args.id ?? ""))),
+  bot_memory_write: guard(async (args) => slice6.botMemoryWrite(String(args.id ?? ""), String(args.scope ?? "this"), String(args.content ?? ""))),
+  bot_memory_forget: guard(async (args) => slice6.botMemoryForget(String(args.id ?? ""), String(args.scope ?? "this"))),
+  bot_tasks_list: guard(async (args) => slice6.botTasksList(args.botId ?? null)),
+  bot_task_create: guard(async (args) => slice6.botTaskCreate(args.task ?? {})),
+  bot_task_set: guard(async (args) => slice6.botTaskSet(args.task ?? {})),
+  bot_task_snooze: guard(async (args) => slice6.botTaskSnooze(String(args.id ?? ""), args.until ?? null)),
+  bot_task_retry: guard(async (args) => slice6.botTaskRetry(String(args.id ?? ""))),
+  skill_sources_scopes: guard(async () => slice6.skillSourcesScopes()),
+  provider_skill_set: guard(async (args) => slice6.setProviderSkillEnabled(String(args.driver ?? ""), String(args.skill ?? ""), args.enabled === true)),
+  subagents_list: guard(async () => slice6.listSubagents()),
+  subagent_promote: guard(async (args) => slice6.subagentPromote(String(args.id ?? ""))),
 
   // Diagnostics
   logs_tail: guard(async (args) => tail(args.source === "app" ? "app" : "engine", Number(args.lines) || 200)),

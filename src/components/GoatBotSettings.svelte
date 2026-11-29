@@ -1,7 +1,6 @@
 <script lang="ts">
   // Settings → GoatBot: the standing bot's model, status and alerts. The
-  // bot itself lands in the next slice — this page stores the settings it
-  // will read, and says so plainly instead of pretending a bot is running.
+  // bot itself lives on the Bots screen (slice 6) and reads these settings.
   import { onMount } from "svelte";
   import ErrorBanner from "./ErrorBanner.svelte";
   import SettingsGroup from "./SettingsGroup.svelte";
@@ -9,6 +8,7 @@
   import StatusBadge from "./StatusBadge.svelte";
   import Switch from "./Switch.svelte";
   import { api, errorMessage } from "../lib/api/client";
+  import { screenRequest } from "../lib/nav.svelte";
   import type { GoatBotSettings } from "../lib/api/bindings";
 
   let settings = $state<GoatBotSettings | null>(null);
@@ -48,7 +48,7 @@
 
 <div>
   <h2 class="text-xl font-semibold text-ink-50">GoatBot</h2>
-  <p class="mt-1 text-sm text-ink-400">The standing bot that watches your work and speaks up when something needs you.</p>
+  <p class="mt-1 text-sm text-ink-400">The standing bot that watches your work and speaks up when something needs you. The bot itself — roster, chat, memory and tasks — lives on the <button type="button" class="underline decoration-ink-600 underline-offset-2" onclick={() => { screenRequest.screen = "bots"; screenRequest.tick += 1; }}>Bots screen</button>.</p>
   {#if error}<div class="mt-4"><ErrorBanner message={error} onDismiss={() => error = null} /></div>{/if}
   {#if notice}<p class="mt-4 rounded-lg border border-ink-700 bg-ink-800/60 p-3 text-sm text-ink-200" role="status">{notice}</p>{/if}
 

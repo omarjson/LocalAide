@@ -7,11 +7,14 @@
   import ErrorBanner from "../components/ErrorBanner.svelte";
   import Icon from "../components/Icon.svelte";
   import PageHeader from "../components/PageHeader.svelte";
+  import Switch from "../components/Switch.svelte";
   import TextField from "../components/TextField.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { showToast } from "../lib/toast.svelte";
   import { formatBytes } from "../lib/format";
-  import type { MemoryNote } from "../lib/api/bindings";
+  import { openChat } from "../lib/chats.svelte";
+  import { screenRequest } from "../lib/nav.svelte";
+  import type { HubNode, MemoryImportProfile, MemoryNote, MemoryRevert, MemorySettings, NoteAttachment } from "../lib/api/bindings";
 
   type NoteView = {
     id?: string;
@@ -51,6 +54,21 @@
   let notesDirty = $state(false);
   let suggestions = $state<SuggestionView[]>([]);
   let exporting = $state(false);
+
+  // Slice 6: memory settings, import, sync, note work, attachments.
+  let memSettings = $state<MemorySettings | null>(null);
+  let importProfiles = $state<MemoryImportProfile[]>([]);
+  let importBusy = $state(false);
+  let importMsg = $state<string | null>(null);
+  let hubNodes = $state<HubNode[]>([]);
+  let syncBusy = $state<string | null>(null);
+  let syncMsg = $state<string | null>(null);
+  let reverts = $state<MemoryRevert[]>([]);
+  let noteStatus = $state<string | null>(null);
+  let linkedThreads = $state<string[]>([]);
+  let attachments = $state<NoteAttachment[]>([]);
+  let conflict = $state<{ theirs: string; theirsModified: number } | null>(null);
+  let summarizing = $state(false);
 
   const fmtDate = (mod?: number) => {
     if (!mod) return "—";
@@ -114,8 +132,12 @@
     selectedNote = note;
     selectedTagsEdit = note.tags.join(", ");
     errorMsg = null;
+    conflict = null;
+    noteStatus = note.tags.find((t) => ["idea", "doing", "done"].includes(t)) ?? null;
     try {
       selectedContent = await api.readMemory(note.path);
+      linkedThreads = await api.noteLinks(note.path);
+      attachments = await api.noteAttachmentsList(note.path);
       viewing = true;
       editing = false;
     } catch (e: unknown) {
@@ -128,10 +150,186 @@
     if (!selectedNote) return;
     const tagList = selectedTagsEdit.split(",").map((tag) => tag.trim()).filter(Boolean);
     try {
-      await api.updateMemory({ path: selectedNote.path, content: selectedContent, tags: tagList });
+      const updated = await api.memoryUpdateChecked(selectedNote.path, selectedContent, tagList, selectedNote.modified);
       selectedNote.tags = tagList;
+      selectedNote.modified = updated.modified;
       editing = false;
       await load();
+    } catch (e: unknown) {
+      if ((e as { code?: string })?.code === "NOTE_CONFLICT") {
+        // The note changed since it was opened: show both versions.
+        const theirs = await api.readMemory(selectedNote.path).catch(() => "");
+        conflict = { theirs, theirsModified: selectedNote.modified };
+      } else {
+        errorMsg = errorMessage(e);
+      }
+    }
+  };
+
+  const keepMine = async () => {
+    if (!selectedNote || !conflict) return;
+    const tagList = selectedTagsEdit.split(",").map((tag) => tag.trim()).filter(Boolean);
+    try {
+      await api.updateMemory({ path: selectedNote.path, content: selectedContent, tags: tagList });
+      conflict = null;
+      editing = false;
+      await load();
+      showToast("Kept your version.");
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const useTheirs = async () => {
+    if (!selectedNote || !conflict) return;
+    selectedContent = conflict.theirs;
+    conflict = null;
+    await load();
+    showToast("Loaded the newer version.");
+  };
+
+  // Slice 6 helpers: settings, import, sync, note work.
+  const loadSlice6 = async () => {
+    try {
+      memSettings = await api.memorySettingsGet();
+      importProfiles = await api.memoryImportDiscover();
+      hubNodes = (await api.fleetGet()).nodes;
+      reverts = await api.memoryRevertsList();
+    } catch (e: unknown) {
+      // Memory extras are additive; the notes list still works without them.
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const saveMemSettings = async () => {
+    if (!memSettings) return;
+    try {
+      memSettings = await api.memorySettingsSet(memSettings);
+      showToast("Memory settings saved.");
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const runImport = async (profile: MemoryImportProfile) => {
+    importBusy = true;
+    importMsg = null;
+    try {
+      const result = await api.memoryImportRun(profile.format, profile.root);
+      importMsg = `Imported ${result.imported.length} of ${result.total} memories from ${profile.label}${result.skipped.length ? ` (${result.skipped.length} skipped: already there or unreadable)` : ""}.`;
+      await load();
+    } catch (e: unknown) {
+      importMsg = errorMessage(e);
+    } finally {
+      importBusy = false;
+    }
+  };
+
+  const syncPush = async (node: HubNode) => {
+    syncBusy = node.id;
+    syncMsg = null;
+    try {
+      const result = await api.memorySyncPush(node.id);
+      syncMsg = `Pushed to ${result.node}: ${result.accepted.length} accepted, ${result.conflicts.length} conflicts (newer kept).`;
+      reverts = await api.memoryRevertsList();
+    } catch (e: unknown) {
+      syncMsg = errorMessage(e);
+    } finally {
+      syncBusy = null;
+    }
+  };
+
+  const syncPull = async (node: HubNode) => {
+    syncBusy = node.id;
+    syncMsg = null;
+    try {
+      const result = await api.memorySyncPull(node.id);
+      syncMsg = `Pulled from ${result.node}: ${result.accepted.length} accepted, ${result.conflicts.length} conflicts (newer kept; losers stay restorable for 30 days).`;
+      reverts = await api.memoryRevertsList();
+      await load();
+    } catch (e: unknown) {
+      syncMsg = errorMessage(e);
+    } finally {
+      syncBusy = null;
+    }
+  };
+
+  const restoreRevert = async (revert: MemoryRevert) => {
+    try {
+      await api.memoryRevertRestore(revert.id);
+      reverts = await api.memoryRevertsList();
+      await load();
+      showToast("Restored the reverted copy as a new note.");
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const setStatus = async (status: string) => {
+    if (!selectedNote) return;
+    try {
+      const updated = await api.noteSetStatus(selectedNote.path, status);
+      noteStatus = status;
+      selectedNote.tags = updated.tags ?? [];
+      selectedNote.modified = updated.modified;
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const startWork = async () => {
+    if (!selectedNote) return;
+    try {
+      const { thread_id } = await api.noteStartWork(selectedNote.path);
+      noteStatus = "doing";
+      linkedThreads = await api.noteLinks(selectedNote.path);
+      openChat({ id: thread_id, title: selectedNote.title, created_at: Date.now(), updated_at: Date.now(), message_count: 1, folder: null });
+      screenRequest.screen = "chat";
+      screenRequest.tick += 1;
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    }
+  };
+
+  const summarizeThread = async (threadId: string) => {
+    summarizing = true;
+    try {
+      const summary = await api.memorySummarizeThread(threadId);
+      await api.createMemory({ title: `From chat: ${selectedNote?.title ?? threadId}`, content: summary, tags: ["from-chat"] });
+      await load();
+      showToast("Saved the chat summary as a memory.");
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    } finally {
+      summarizing = false;
+    }
+  };
+
+  const onAttachmentPicked = async (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file || !selectedNote) return;
+    if (file.size > 50 * 1024 * 1024) {
+      errorMsg = "Attachments are at most 50 MB.";
+      return;
+    }
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < buf.length; i += 8192) binary += String.fromCharCode(...buf.subarray(i, i + 8192));
+      const added = await api.noteAttachmentAdd(selectedNote.path, file.name, btoa(binary));
+      attachments = [...attachments, added];
+    } catch (e: unknown) {
+      errorMsg = errorMessage(e);
+    } finally {
+      input.value = "";
+    }
+  };
+
+  const removeAttachment = async (name: string) => {
+    if (!selectedNote) return;
+    try {
+      attachments = await api.noteAttachmentRemove(selectedNote.path, name);
     } catch (e: unknown) {
       errorMsg = errorMessage(e);
     }
@@ -223,7 +421,10 @@
     }
   };
 
-  onMount(load);
+  onMount(() => {
+    void load();
+    void loadSlice6();
+  });
 
   $effect(() => {
     if (!query.trim() || query.length < 3) {
@@ -388,8 +589,140 @@
         {#if selectedNote.tags.length > 0}<div class="mt-4 flex flex-wrap gap-2">{#each selectedNote.tags as tag}<span class="rounded-full border border-ink-700 bg-ink-800 px-2.5 py-1 text-sm text-ink-300">#{tag}</span>{/each}</div>{/if}
         <div class="mt-4 max-h-96 overflow-y-auto rounded-md border border-ink-700 bg-ink-950 p-4"><pre class="whitespace-pre-wrap text-sm leading-6 text-ink-200">{selectedContent}</pre></div>
       {/if}
+      <!-- Slice 6: work status, start work, linked threads, attachments. -->
+      <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-ink-800 pt-3">
+        <span class="text-sm text-ink-400">Status:</span>
+        {#each ["idea", "doing", "done"] as s (s)}
+          <button type="button" onclick={() => void setStatus(s)} class={`rounded-full px-3 py-1 text-sm ${noteStatus === s ? "bg-ink-100 font-semibold text-on-ember" : "border border-ink-700 bg-ink-900 text-ink-400 hover:text-ink-50"}`}>{s}</button>
+        {/each}
+        <Button variant="primary" onclick={() => void startWork()}>Start work from this note</Button>
+      </div>
+      {#if linkedThreads.length > 0}
+        <div class="mt-3 space-y-1">
+          <p class="text-sm text-ink-400">Linked threads:</p>
+          {#each linkedThreads as tid (tid)}
+            <div class="flex items-center gap-2 text-sm">
+              <span class="font-mono text-xs text-ink-300">{tid}</span>
+              <Button onclick={() => { openChat({ id: tid, title: selectedNote!.title, created_at: Date.now(), updated_at: Date.now(), message_count: 0, folder: null }); screenRequest.screen = "chat"; screenRequest.tick += 1; }}>Open</Button>
+              <Button disabled={summarizing} onclick={() => void summarizeThread(tid)}>{summarizing ? "Summarizing…" : "Remember this chat"}</Button>
+              <Button onclick={async () => { linkedThreads = await api.noteUnlink(selectedNote!.path, tid); }}>Unlink</Button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      <div class="mt-3">
+        <p class="text-sm text-ink-400">Attachments (paste or drop a file, at most 50 MB each):</p>
+        <input type="file" class="mt-1 text-sm text-ink-300" onchange={(e) => void onAttachmentPicked(e)} />
+        {#if attachments.length > 0}
+          <ul class="mt-2 space-y-1">
+            {#each attachments as att (att.path)}
+              <li class="flex items-center gap-2 text-sm text-ink-200">
+                <span class="truncate">{att.name}</span>
+                <span class="text-xs text-ink-500">{formatBytes(att.size)}</span>
+                <Button onclick={() => void removeAttachment(att.name)}>Remove</Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+      {#if conflict}
+        <div class="mt-4 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3" role="alert">
+          <p class="text-sm font-semibold text-amber-200">This note changed since you opened it.</p>
+          <p class="mt-1 text-sm text-ink-300">The newer version starts: “{conflict.theirs.slice(0, 160)}…”</p>
+          <div class="mt-2 flex gap-2">
+            <Button variant="primary" onclick={() => void useTheirs()}>Use theirs</Button>
+            <Button onclick={() => void keepMine()}>Keep mine</Button>
+          </div>
+        </div>
+      {/if}
     </div>
   {/if}
+
+  <!-- Slice 6: memory settings, import, sync. -->
+  {#if memSettings}
+    <section class="mb-5 rounded-lg border border-ink-700 bg-ink-900 p-4" aria-label="Memory settings">
+      <h2 class="font-semibold text-ink-50">Memory settings</h2>
+      <div class="mt-3 space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-sm text-ink-300">Use LocalAide memory <span class="text-ink-500">(off stops the agent seeing any memory)</span></span>
+          <Switch checked={memSettings.enabled} onchange={(v) => { memSettings = { ...memSettings!, enabled: v }; void saveMemSettings(); }} label="Use memory" />
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-sm text-ink-300">Remember conversations <span class="text-ink-500">(the agent may save notes from chats)</span></span>
+          <Switch checked={memSettings.remember_conversations} onchange={(v) => { memSettings = { ...memSettings!, remember_conversations: v }; void saveMemSettings(); }} label="Remember conversations" />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-ink-300">Memory model <span class="text-ink-500">(empty = the chat model; used to summarize a chat into a memory)</span></span>
+          <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="e.g. gpt-5-mini" bind:value={memSettings.model} onchange={() => void saveMemSettings()} />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-ink-300">What the agent may do with memory:</span>
+          {#each [["none", "None"], ["read", "Read"], ["read_write", "Read + write"]] as [value, label] (value)}
+            <button type="button" onclick={() => { memSettings = { ...memSettings!, agent_access: value as "none" | "read" | "read_write" }; void saveMemSettings(); }} class={`rounded-full px-3 py-1 text-sm ${memSettings.agent_access === value ? "bg-ink-100 font-semibold text-on-ember" : "border border-ink-700 bg-ink-950 text-ink-400 hover:text-ink-50"}`}>{label}</button>
+          {/each}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-ink-300">Memories per turn (the inspector in chat shows which ones were used):</span>
+          <input type="number" min="0" max="20" class="w-20 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" bind:value={memSettings.per_turn_limit} onchange={() => void saveMemSettings()} />
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  <section class="mb-5 rounded-lg border border-ink-700 bg-ink-900 p-4" aria-label="Import memories">
+    <h2 class="font-semibold text-ink-50">Import memories</h2>
+    <p class="mt-1 text-sm text-ink-400">Memories found on this device from Codex, Claude, OMO and Aside. Import copies up to 32 per batch; notes you already have are skipped.</p>
+    {#if importMsg}<p class="mt-2 text-sm text-ink-200">{importMsg}</p>{/if}
+    {#if importProfiles.length === 0}
+      <p class="mt-2 text-sm text-ink-500">No Codex, Claude, OMO or Aside memories found on this device.</p>
+    {:else}
+      <ul class="mt-3 space-y-2">
+        {#each importProfiles as profile (profile.format + profile.root)}
+          <li class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 p-3">
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-medium text-ink-100">{profile.label} — {profile.count} notes</span>
+              <span class="block truncate text-xs text-ink-500">{profile.preview.map((p) => p.title).join(" · ")}</span>
+            </span>
+            <Button variant="primary" disabled={importBusy} onclick={() => void runImport(profile)}>{importBusy ? "Importing…" : "Import (up to 32)"}</Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <section class="mb-5 rounded-lg border border-ink-700 bg-ink-900 p-4" aria-label="Memory sync">
+    <h2 class="font-semibold text-ink-50">Memory sync across devices</h2>
+    <p class="mt-1 text-sm text-ink-400">Sync notes with a hub node (Fleet → Hub nodes). Newer wins; the losing copy is kept for 30 days below and can be restored. A node answers while its share session is up — re-enroll it with its fresh link after a restart.</p>
+    {#if syncMsg}<p class="mt-2 text-sm text-ink-200">{syncMsg}</p>{/if}
+    {#if hubNodes.length === 0}
+      <p class="mt-2 text-sm text-ink-500">No hub nodes enrolled yet. Enroll one on the Fleet screen.</p>
+    {:else}
+      <ul class="mt-3 space-y-2">
+        {#each hubNodes as node (node.id)}
+          <li class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 p-3">
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-medium text-ink-100">{node.label}</span>
+              <span class="block truncate font-mono text-xs text-ink-500">{node.base_url}</span>
+            </span>
+            <Button disabled={syncBusy === node.id} onclick={() => void syncPush(node)}>{syncBusy === node.id ? "Syncing…" : "Push"}</Button>
+            <Button variant="primary" disabled={syncBusy === node.id} onclick={() => void syncPull(node)}>{syncBusy === node.id ? "Syncing…" : "Pull"}</Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if reverts.length > 0}
+      <h3 class="mt-4 text-sm font-semibold text-ink-100">Reverted copies (30 days)</h3>
+      <ul class="mt-2 space-y-1">
+        {#each reverts as revert (revert.id)}
+          <li class="flex items-center gap-2 text-sm text-ink-300">
+            <span class="truncate">{revert.title}</span>
+            <span class="text-xs text-ink-500">{new Date(revert.at * 1000).toLocaleDateString()}</span>
+            <Button onclick={() => void restoreRevert(revert)}>Restore</Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
 
   <div class="mb-5 space-y-3">
     <TextField bind:value={query} type="search" icon="search" ariaLabel="Search notes" placeholder="Search notes" />

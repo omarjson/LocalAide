@@ -42,7 +42,7 @@ const newId = (prefix) =>
 // shape with plain names; `read` and `chat` cover what the share server
 // actually serves today.
 
-export const CLIENT_SCOPES = ["read", "chat", "write", "terminal", "filesystem"];
+export const CLIENT_SCOPES = ["read", "chat", "write", "terminal", "filesystem", "mcp", "memory_sync"];
 
 export const SCOPE_LABELS = {
   read: "Read — see conversations and the current model",
@@ -50,6 +50,8 @@ export const SCOPE_LABELS = {
   write: "Write — save conversations from the link",
   terminal: "Terminal — run commands (no share endpoint exposes this yet)",
   filesystem: "Filesystem — read files (no share endpoint exposes this yet)",
+  mcp: "MCP — use this LocalAide as an MCP server over /mcp",
+  memory_sync: "Memory sync — push and pull memory notes with the hub",
 };
 
 /** The scopes a share endpoint needs. `null` = the page itself (any valid token). */
@@ -62,6 +64,8 @@ export const SCOPE_ENDPOINTS = {
   cancel: "chat",
   selftest: "chat",
   threads_write: "write",
+  mcp: "mcp",
+  memory_sync: "memory_sync",
 };
 
 /** True when the granted scopes cover the endpoint. Terminal/filesystem are never required by a share endpoint. */

@@ -12,7 +12,7 @@
   import Switch from "../components/Switch.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { dur } from "../lib/motion";
-  import type { Automation, AutomationsState } from "../lib/api/bindings";
+  import type { Automation, AutomationsState, WebhookCreated, WebhooksState } from "../lib/api/bindings";
 
   let automations = $state<Automation[]>([]);
   let runs = $state<AutomationsState["runs"]>([]);
@@ -28,11 +28,58 @@
   let formId = $state<string | null>(null);
   let formName = $state("");
   let formPrompt = $state("");
-  let formKind = $state<"daily" | "hourly" | "every">("daily");
+  let formKind = $state<"daily" | "hourly" | "every" | "webhook">("daily");
   let formHour = $state(7);
   let formMinute = $state(0);
   let formInterval = $state(60);
   let formEnabled = $state(true);
+  let formThreadId = $state("");
+
+  // Slice 6: webhook triggers (signed inbound POSTs that run an automation).
+  let webhooks = $state<WebhooksState>({ triggers: [], deliveries: [] });
+  let hookAutomationId = $state("");
+  let hookFilters = $state("");
+  let hookDedupe = $state("");
+  let hookSecret = $state<{ url: string; secret: string } | null>(null);
+
+  const loadWebhooks = async () => {
+    try {
+      webhooks = await api.webhooksList();
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    }
+  };
+
+  const createWebhook = async () => {
+    if (!hookAutomationId) return;
+    try {
+      const filters = hookFilters.trim()
+        ? hookFilters.split("\n").map((line) => {
+            const [path, op, ...rest] = line.split("=").map((s) => s.trim());
+            return { path, op: (op as "equals" | "contains" | "starts_with" | "exists") ?? "equals", value: rest.join("=") || null };
+          })
+        : [];
+      const created: WebhookCreated = await api.webhookCreate({
+        automation_id: hookAutomationId,
+        filters,
+        dedupe_key: hookDedupe.trim() || null,
+      });
+      hookSecret = { url: created.url_path, secret: created.secret };
+      webhooks = await api.webhooksList();
+      hookFilters = "";
+      hookDedupe = "";
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    }
+  };
+
+  const deleteWebhook = async (id: string) => {
+    webhooks = await api.webhookDelete(id);
+  };
+
+  const toggleWebhook = async (id: string, enabled: boolean) => {
+    webhooks = await api.webhookSetEnabled(id, enabled);
+  };
 
   const load = async () => {
     try {
@@ -49,6 +96,7 @@
 
   onMount(() => {
     void load();
+    void loadWebhooks();
     // The scheduler and Run-now buttons push updates on this event.
     let stop: (() => void) | undefined;
     listen<AutomationsState["runs"]>("automations-changed", (event) => {
@@ -61,6 +109,7 @@
   });
 
   const scheduleLabel = (a: Automation): string => {
+    if (a.kind === "webhook") return "On a signed webhook";
     if (a.kind === "daily") {
       const hh = String(a.hour ?? 7).padStart(2, "0");
       const mm = String(a.minute ?? 0).padStart(2, "0");
@@ -87,6 +136,7 @@
     formMinute = 0;
     formInterval = 60;
     formEnabled = true;
+    formThreadId = "";
     editing = { id: "", name: "", prompt: "", kind: "daily", hour: 7, minute: 0, interval_minutes: 60, enabled: true, created_at: 0, last_run_at: null };
   };
 
@@ -94,11 +144,12 @@
     formId = a.id;
     formName = a.name;
     formPrompt = a.prompt;
-    formKind = (a.kind as "daily" | "hourly" | "every") ?? "daily";
+    formKind = (a.kind as "daily" | "hourly" | "every" | "webhook") ?? "daily";
     formHour = a.hour ?? 7;
     formMinute = a.minute ?? 0;
     formInterval = a.interval_minutes ?? 60;
     formEnabled = a.enabled;
+    formThreadId = a.thread_id ?? "";
     editing = a;
   };
 
@@ -117,6 +168,7 @@
         enabled: formEnabled,
         created_at: 0,
         last_run_at: null,
+        thread_id: formThreadId.trim(),
       });
       automations = state.automations;
       runs = state.runs;
@@ -229,6 +281,64 @@
         {/each}
       </div>
     {/if}
+
+    <!-- Slice 6: webhook triggers. -->
+    <h2 class="mb-2 mt-8 text-[15px] font-semibold text-ink-50">Webhook triggers</h2>
+    <div class="rounded-lg border border-ink-700 bg-ink-900 p-4">
+      <p class="text-sm text-ink-400">
+        A signed POST to the share server runs an automation. Sign the raw body with HMAC-SHA256 and send it as
+        <code class="font-mono text-xs text-ink-200">X-LocalAide-Signature: sha256=&lt;hex&gt;</code>. The prompt can use
+        <code class="font-mono text-xs text-ink-200">{"{{body.field}}"}</code> from the event. The secret is shown once — store it where the sender can sign.
+      </p>
+      {#if hookSecret}
+        <div class="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
+          <p class="text-sm text-amber-200">Trigger URL path: <code class="font-mono">{hookSecret.url}</code> (append to the share server's base URL)</p>
+          <p class="mt-1 break-all font-mono text-xs text-ink-200">Secret: {hookSecret.secret}</p>
+        </div>
+      {/if}
+      <div class="mt-3 flex flex-wrap items-end gap-2">
+        <label class="block text-sm text-ink-400">Automation
+          <select bind:value={hookAutomationId} class="mt-1 h-10 rounded-md border border-ink-700 bg-ink-950 px-2 text-sm text-ink-100">
+            <option value="">Pick one…</option>
+            {#each automations as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          </select>
+        </label>
+        <label class="block text-sm text-ink-400">Filters, one per line (<code class="font-mono text-xs">body.action=equals=opened</code>)
+          <input bind:value={hookFilters} placeholder="body.action=equals=opened" class="mt-1 h-10 w-64 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 placeholder:text-ink-500" />
+        </label>
+        <label class="block text-sm text-ink-400">Dedupe key (body path, optional)
+          <input bind:value={hookDedupe} placeholder="body.id" class="mt-1 h-10 w-40 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 placeholder:text-ink-500" />
+        </label>
+        <Button variant="primary" disabled={!hookAutomationId} onclick={() => void createWebhook()}>Create trigger</Button>
+      </div>
+      {#if webhooks.triggers.length > 0}
+        <ul class="mt-3 space-y-2">
+          {#each webhooks.triggers as t (t.id)}
+            <li class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 p-3">
+              <span class="min-w-0 flex-1">
+                <span class="block font-mono text-xs text-ink-200">POST /webhooks/{t.id}</span>
+                <span class="block text-sm text-ink-400">{automations.find((a) => a.id === t.automation_id)?.name ?? t.automation_id}{t.filters.length ? ` · ${t.filters.length} filter${t.filters.length === 1 ? "" : "s"}` : " · no filters"}{t.dedupe_key ? ` · dedupe ${t.dedupe_key}` : ""}</span>
+              </span>
+              <Switch checked={t.enabled} label={`Trigger for ${t.automation_id}`} onchange={(v) => void toggleWebhook(t.id, v)} />
+              <Button onclick={() => void deleteWebhook(t.id)}>Delete</Button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if webhooks.deliveries.length > 0}
+        <h3 class="mt-4 text-sm font-semibold text-ink-100">Deliveries</h3>
+        <ul class="mt-2 space-y-1">
+          {#each webhooks.deliveries as d (d.id)}
+            <li class="flex flex-wrap items-center gap-2 text-sm text-ink-300">
+              <span class={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${d.status === "delivered" ? "bg-green-500/20 text-green-300" : d.status === "rejected" || d.status === "failed" ? "bg-red-500/20 text-red-300" : "bg-veil/5 text-ink-300"}`}>{d.status}</span>
+              <span class="font-mono text-xs text-ink-400">{d.trigger_id.slice(0, 18)}…</span>
+              <span class="text-ink-400">{d.summary}</span>
+              <span class="text-xs text-ink-500">{sinceLabel(d.at)}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -249,8 +359,12 @@
               <option value="daily">Every day at…</option>
               <option value="hourly">Every hour</option>
               <option value="every">Every N minutes</option>
+              <option value="webhook">On a webhook</option>
             </select>
           </label>
+          {#if formKind === "webhook"}
+            <p class="text-sm text-ink-400">A webhook automation never runs on a schedule. Create its trigger below — a signed POST to the share server runs this prompt, with {"{{body.field}}"} filled in from the event.</p>
+          {/if}
           {#if formKind === "daily"}
             <label class="text-sm text-ink-400">Time
               <span class="mt-1 flex items-center gap-1">
@@ -269,6 +383,9 @@
             Enabled
           </label>
         </div>
+        <label class="block text-sm text-ink-400">Bound thread (optional — shows in that chat's automations panel)
+          <input bind:value={formThreadId} placeholder="thread id, or empty for unbound" class="mt-1 h-10 w-full rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 placeholder:text-ink-500" />
+        </label>
       </div>
       <div class="mt-5 flex justify-end gap-2">
         <Button variant="subtle" onclick={() => (editing = null)}>Cancel</Button>

@@ -8,7 +8,7 @@
   import { api, errorMessage } from "../lib/api/client";
   import { describeError } from "../lib/api/errors";
   import { folderName } from "../lib/chats.svelte";
-  import type { ModelPrice, SystemProbeResult, UsageSummary } from "../lib/api/bindings";
+  import type { ModelPrice, SystemProbeResult, UsageLimits, UsagePriceRow, UsageSpend, UsageSummary } from "../lib/api/bindings";
   import { answerStreak, compactTokens, formatAnswerMs, windowCoverage, windowDays } from "../lib/usage";
 
   // days 1 = today, 0 = all time, anything else the rolling window.
@@ -31,6 +31,35 @@
   let showToolCalls = $state(false);
   let modelView = $state<"tokens" | "cost" | "steps">("tokens");
 
+  // Slice 6: custom prices (+ map-to), spend caps.
+  let customPrices = $state<UsagePriceRow[]>([]);
+  let limits = $state<UsageLimits | null>(null);
+  let spend = $state<UsageSpend | null>(null);
+  let priceModel = $state("");
+  let priceIn = $state("");
+  let priceOut = $state("");
+  let priceMapTo = $state("");
+  let pooledCap = $state("");
+  let limitSource = $state("");
+  let limitUsd = $state("");
+  let limitsMsg = $state<string | null>(null);
+
+  const loadSlice6 = async () => {
+    try {
+      const [p, l, s] = await Promise.all([
+        api.usagePricesGet(),
+        api.usageLimitsGet(),
+        api.usageSpend(days === 0 ? 36500 : days, prices),
+      ]);
+      customPrices = p;
+      limits = l;
+      spend = s;
+      pooledCap = l.pooled_usd === null ? "" : String(l.pooled_usd);
+    } catch {
+      /* prices and caps are additive; the usage totals still render */
+    }
+  };
+
   const load = async () => {
     loading = true;
     errorMsg = null;
@@ -43,6 +72,7 @@
       summary = next;
       prices = nextPrices;
       updatedAt = new Date();
+      void loadSlice6();
     } catch (e: unknown) {
       const described = describeError(e);
       errorMsg = described.message;
@@ -91,7 +121,7 @@
   const coverage = $derived(summary ? windowCoverage(summary) : null);
   // Models with no price are costed at $0 — a total that silently omits
   // rows is a caveat, so the Cost card names them (N7).
-  const unpricedCount = $derived(summary ? summary.per_model.filter((m) => !prices[m.model]).length : 0);
+  const unpricedCount = $derived(summary ? summary.per_model.filter((m) => !prices[m.model] && !customPrices.some((p) => p.model.toLowerCase() === resolveMapped(m.model).toLowerCase())).length : 0);
   const peak = $derived(Math.max(1, ...series.map((day) => day.output)));
   const streak = $derived(answerStreak(series));
   const speed = $derived.by(() => {
@@ -99,13 +129,31 @@
     return summary.output_tokens / (summary.ms / 1000);
   });
 
-  // --- Cost: per-model from OpenRouter's prices, USD per 1M tokens.
-  // Models OpenRouter does not list (or a list that failed to load) price
-  // at $0 rather than an invented number. Cache reads ride the input count
-  // in provider reports, so they are split out and charged at their own
-  // price when one exists.
+  // --- Cost: custom price overrides first (with map-to merging), then
+  // OpenRouter's prices. Models with no price anywhere cost $0 rather
+  // than an invented number. Cache reads ride the input count in provider
+  // reports, so they are split out and charged at their own price when one exists.
+  const resolveMapped = (model: string): string => {
+    let current = model;
+    const seen = new Set<string>();
+    for (let i = 0; i < 10 && current && !seen.has(current.toLowerCase()); i += 1) {
+      seen.add(current.toLowerCase());
+      const row = customPrices.find((p) => p.model.toLowerCase() === current.toLowerCase());
+      if (!row?.map_to) break;
+      current = row.map_to;
+    }
+    return current;
+  };
   const modelCost = (m: { model: string; input: number; output: number; cache: number }): number => {
-    const price = prices[m.model];
+    const mapped = resolveMapped(m.model);
+    const custom = customPrices.find((p) => p.model.toLowerCase() === mapped.toLowerCase());
+    if (custom) {
+      const cached = Math.min(m.cache, m.input);
+      const freshIn = m.input - cached;
+      const cachePrice = custom.cache_usd_per_m ?? custom.input_usd_per_m;
+      return (freshIn * custom.input_usd_per_m + cached * cachePrice + m.output * custom.output_usd_per_m) / 1_000_000;
+    }
+    const price = prices[mapped] ?? prices[m.model];
     if (!price) return 0;
     const cached = Math.min(m.cache, m.input);
     const freshIn = m.input - cached;
@@ -181,6 +229,83 @@
   const barHeight = (day: { answers: number; output: number }) => {
     if (day.answers === 0) return 0;
     return Math.max(5, (day.output / peak) * 100);
+  };
+
+  const savePrice = async () => {
+    const model = priceModel.trim();
+    const input = Number(priceIn);
+    const output = Number(priceOut);
+    if (!model || !Number.isFinite(input) || input < 0 || !Number.isFinite(output) || output < 0) {
+      limitsMsg = "A price row needs a model id and in/out USD per 1M tokens (0 or more).";
+      return;
+    }
+    try {
+      const next = customPrices.filter((p) => p.model.toLowerCase() !== model.toLowerCase());
+      next.push({ model, input_usd_per_m: input, output_usd_per_m: output, cache_usd_per_m: null, map_to: priceMapTo.trim() || null });
+      customPrices = await api.usagePricesSet(next);
+      priceModel = "";
+      priceIn = "";
+      priceOut = "";
+      priceMapTo = "";
+      limitsMsg = null;
+    } catch (e: unknown) {
+      limitsMsg = errorMessage(e);
+    }
+  };
+
+  const removePrice = async (model: string) => {
+    try {
+      customPrices = await api.usagePricesSet(customPrices.filter((p) => p.model.toLowerCase() !== model.toLowerCase()));
+    } catch (e: unknown) {
+      limitsMsg = errorMessage(e);
+    }
+  };
+
+  const saveLimits = async () => {
+    try {
+      const pooled = pooledCap.trim() === "" ? null : Number(pooledCap);
+      if (pooled !== null && (!Number.isFinite(pooled) || pooled <= 0)) {
+        limitsMsg = "The pooled cap must be more than $0, or empty for no cap.";
+        return;
+      }
+      limits = await api.usageLimitsSet({ per_source: limits?.per_source ?? [], pooled_usd: pooled, notify_at_pct: limits?.notify_at_pct ?? 80 });
+      spend = await api.usageSpend(days === 0 ? 36500 : days, prices);
+      limitsMsg = null;
+    } catch (e: unknown) {
+      limitsMsg = errorMessage(e);
+    }
+  };
+
+  const addSourceLimit = async () => {
+    const source = limitSource.trim();
+    const usd = Number(limitUsd);
+    if (!source || !Number.isFinite(usd) || usd <= 0) {
+      limitsMsg = "A per-source limit needs a source name (chat, bot, automation…) and a USD amount.";
+      return;
+    }
+    try {
+      const per_source = [...(limits?.per_source ?? []).filter((l) => l.source !== source), { source, usd }];
+      limits = await api.usageLimitsSet({ per_source, pooled_usd: limits?.pooled_usd ?? null, notify_at_pct: limits?.notify_at_pct ?? 80 });
+      spend = await api.usageSpend(days === 0 ? 36500 : days, prices);
+      limitSource = "";
+      limitUsd = "";
+      limitsMsg = null;
+    } catch (e: unknown) {
+      limitsMsg = errorMessage(e);
+    }
+  };
+
+  const removeSourceLimit = async (source: string) => {
+    try {
+      limits = await api.usageLimitsSet({
+        per_source: (limits?.per_source ?? []).filter((l) => l.source !== source),
+        pooled_usd: limits?.pooled_usd ?? null,
+        notify_at_pct: limits?.notify_at_pct ?? 80,
+      });
+      spend = await api.usageSpend(days === 0 ? 36500 : days, prices);
+    } catch (e: unknown) {
+      limitsMsg = errorMessage(e);
+    }
   };
 </script>
 
@@ -497,6 +622,83 @@
       {#if summary.per_model.length > 0}
         <p class="text-center text-sm text-ink-500">Counts every answer since 0.2.0. Deleting chats does not delete the counts.</p>
       {/if}
+
+      <!-- Slice 6: spend caps + custom prices. -->
+      <div class="rounded-lg border border-ink-700 bg-ink-900 p-5">
+        <h2 class="font-semibold text-ink-50">Limits &amp; spend caps</h2>
+        <p class="mt-1 text-sm text-ink-400">The composer warns when a cap is near ({limits?.notify_at_pct ?? 80}% by default) and stops being polite at 100% — caps never block an answer, they warn.</p>
+        {#if spend}
+          <div class="mt-3 space-y-2">
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-ink-200">Spend in the window</span>
+              <span class="font-semibold text-ink-50">{costLabel(spend.total_usd)}{spend.unpriced_answers > 0 ? ` · ${spend.unpriced_answers} unpriced answers` : ""}</span>
+            </div>
+            {#if spend.pooled_usd !== null}
+              <div>
+                <div class="flex justify-between text-sm text-ink-400"><span>Pooled cap ${spend.pooled_usd.toFixed(2)}</span><span>{spend.pooled_pct}%</span></div>
+                <div class="mt-1 h-2 overflow-hidden rounded-full bg-ink-800">
+                  <div class={`h-full rounded-full ${spend.pooled_breached ? "bg-red-500" : spend.pooled_near ? "bg-amber-400" : "bg-ink-500"}`} style={`width:${Math.min(100, spend.pooled_pct ?? 0)}%`}></div>
+                </div>
+                {#if spend.pooled_breached}<p class="mt-1 text-sm text-red-300">Over the pooled cap.</p>{/if}
+              </div>
+            {/if}
+            {#each spend.per_source as s (s.source)}
+              <div class="flex items-center justify-between text-sm">
+                <span class="text-ink-200">{s.source} — {costLabel(s.usd)} ({s.answers} answers)</span>
+                {#if s.limit_usd !== null}
+                  <span class={s.breached ? "font-semibold text-red-300" : s.near ? "text-amber-300" : "text-ink-400"}>{s.pct}% of ${s.limit_usd.toFixed(2)}</span>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if limitsMsg}<p class="mt-2 text-sm text-amber-300">{limitsMsg}</p>{/if}
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <label class="flex items-center gap-2 text-sm text-ink-300">Pooled cap (USD)
+            <input type="number" min="0" step="0.01" class="w-28 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="No cap" bind:value={pooledCap} />
+          </label>
+          <Button variant="primary" onclick={() => void saveLimits()}>Save cap</Button>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <input class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Source (chat, bot, automation…)" bind:value={limitSource} />
+          <input type="number" min="0" step="0.01" class="w-28 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="USD" bind:value={limitUsd} />
+          <Button onclick={() => void addSourceLimit()}>Add per-source limit</Button>
+        </div>
+        {#if (limits?.per_source ?? []).length > 0}
+          <ul class="mt-2 space-y-1">
+            {#each limits!.per_source as l (l.source)}
+              <li class="flex items-center gap-2 text-sm text-ink-200">
+                <span>{l.source} — ${l.usd.toFixed(2)}</span>
+                <Button onclick={() => void removeSourceLimit(l.source)}>Remove</Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      <div class="rounded-lg border border-ink-700 bg-ink-900 p-5">
+        <h2 class="font-semibold text-ink-50">Custom model prices</h2>
+        <p class="mt-1 text-sm text-ink-400">Per-model USD per 1M tokens, overriding OpenRouter. “Map to” merges one model into another for cost — its spend counts under the mapped model.</p>
+        {#if customPrices.length > 0}
+          <ul class="mt-3 space-y-1">
+            {#each customPrices as p (p.model)}
+              <li class="flex flex-wrap items-center gap-2 text-sm text-ink-200">
+                <span class="font-medium">{p.model}</span>
+                <span class="text-ink-400">in ${p.input_usd_per_m} / out ${p.output_usd_per_m} per 1M</span>
+                {#if p.map_to}<span class="text-ink-400">→ mapped to {p.map_to}</span>{/if}
+                <Button onclick={() => void removePrice(p.model)}>Remove</Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Model id" bind:value={priceModel} />
+          <input type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="In $/1M" bind:value={priceIn} />
+          <input type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Out $/1M" bind:value={priceOut} />
+          <input class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Map to (optional)" bind:value={priceMapTo} />
+          <Button variant="primary" onclick={() => void savePrice()}>Save price</Button>
+        </div>
+      </div>
     </div>
   {/if}
 </div>

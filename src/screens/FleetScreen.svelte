@@ -12,6 +12,8 @@
   import PageHeader from "../components/PageHeader.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { describeError } from "../lib/api/errors";
+  import { openChat } from "../lib/chats.svelte";
+  import { screenRequest } from "../lib/nav.svelte";
   import { formatBytes } from "../lib/format";
   import { refreshShare, setShare } from "../lib/share.svelte";
   import type {
@@ -22,6 +24,7 @@
     HeadlessStatus,
     HubNode,
     ShareClient,
+    SubagentRow,
   } from "../lib/api/bindings";
 
   const SCOPES = ["read", "chat", "write", "terminal", "filesystem"] as const;
@@ -62,6 +65,30 @@
   let issuedToken = $state<string | null>(null);
   let issuedLabel = $state<string | null>(null);
 
+  // Slice 6: running subagents (live child workers under their parent thread).
+  let subagents = $state<SubagentRow[]>([]);
+  let subagentsError = $state<string | null>(null);
+
+  const loadSubagents = async () => {
+    try {
+      subagents = await api.subagentsList();
+    } catch (e: unknown) {
+      subagentsError = errorMessage(e);
+    }
+  };
+
+  const promoteSubagent = async (row: SubagentRow) => {
+    try {
+      const { thread_id, title } = await api.subagentPromote(row.id);
+      subagents = await api.subagentsList();
+      openChat({ id: thread_id, title, created_at: Date.now(), updated_at: Date.now(), message_count: 2, folder: null });
+      screenRequest.screen = "chat";
+      screenRequest.tick += 1;
+    } catch (e: unknown) {
+      subagentsError = errorMessage(e);
+    }
+  };
+
   const load = async () => {
     loading = true;
     errorMsg = null;
@@ -77,6 +104,7 @@
       connect = c;
       headless = h;
       clients = cl;
+      void loadSubagents();
     } catch (e: unknown) {
       const described = describeError(e);
       errorMsg = described.message;
@@ -339,6 +367,33 @@
   </section>
 
   <!-- Connect -->
+  <section class="mt-6 rounded-xl border border-ink-700 bg-ink-900 p-4" aria-label="Running subagents">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-semibold text-ink-100">Running subagents</h2>
+      <Button onclick={() => void loadSubagents()}>Refresh</Button>
+    </div>
+    <p class="mt-1 text-sm text-ink-400">Live child workers under their parent thread. A finished child can be promoted to a top-level thread — its task and report become a real conversation.</p>
+    {#if subagentsError}<p class="mt-2 text-sm text-amber-300">{subagentsError}</p>{/if}
+    {#if subagents.length === 0}
+      <p class="mt-2 text-sm text-ink-500">No subagents running or finished since the app started. The assistant spawns one when a chat asks it to split work off.</p>
+    {:else}
+      <ul class="mt-3 space-y-2">
+        {#each subagents as row (row.id)}
+          <li class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 p-3">
+            <span class={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${row.status === "running" ? "bg-amber-500/20 text-amber-300" : row.status === "done" ? "bg-green-500/20 text-green-300" : "bg-red-500/20 text-red-300"}`}>{row.status}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm font-medium text-ink-100">{row.title}</span>
+              <span class="block truncate text-xs text-ink-500">{row.summary ?? row.task}{row.parent_thread_id ? ` · parent ${row.parent_thread_id.slice(0, 12)}…` : ""}</span>
+            </span>
+            {#if row.status !== "running"}
+              <Button variant="primary" onclick={() => void promoteSubagent(row)}>Promote to thread</Button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
   <section class="mt-6 rounded-xl border border-ink-700 bg-ink-900 p-4" aria-label="Connect">
     <div class="flex items-center gap-2">
       <Icon name="link" class="h-4 w-4 text-ink-400" />

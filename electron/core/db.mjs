@@ -157,6 +157,68 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
   thread_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS usage_ledger_time ON usage_ledger(at DESC);
+
+-- Slice 6: bots (standing conversations), bot tasks, webhook triggers +
+-- deliveries, note↔thread links, memory-sync revert copies.
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  model TEXT,
+  color TEXT NOT NULL DEFAULT '#f59e0b',
+  tools TEXT NOT NULL DEFAULT '[]',
+  hidden INTEGER NOT NULL DEFAULT 0,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  template_id TEXT,
+  first_message TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bot_tasks (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  thread_id TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  snoozed_until INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  last_answer TEXT
+);
+CREATE INDEX IF NOT EXISTS bot_tasks_bot ON bot_tasks(bot_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS webhook_triggers (
+  id TEXT PRIMARY KEY,
+  automation_id TEXT NOT NULL DEFAULT '',
+  filters TEXT NOT NULL DEFAULT '[]',
+  dedupe_key TEXT,
+  secret_hash TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trigger_id TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT '',
+  dedupe_key TEXT,
+  summary TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_trigger ON webhook_deliveries(trigger_id, at DESC);
+CREATE TABLE IF NOT EXISTS note_threads (
+  note_path TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  PRIMARY KEY (note_path, thread_id)
+);
+CREATE TABLE IF NOT EXISTS memory_reverts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_path TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  at INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 export function openDb() {
@@ -190,6 +252,45 @@ function migrate(database) {
     FOREIGN KEY (doc_path) REFERENCES index_docs(path) ON DELETE CASCADE
   )`);
   database.exec("CREATE INDEX IF NOT EXISTS index_chunks_doc ON index_chunks(doc_path)");
+  // Slice 6: per-thread automations, bot threads. Additive only.
+  const autoCols = columns("automations");
+  if (!autoCols.includes("thread_id")) {
+    database.exec("ALTER TABLE automations ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''");
+  }
+  const threadCols = columns("threads");
+  if (!threadCols.includes("bot_id")) {
+    database.exec("ALTER TABLE threads ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''");
+  }
+  database.exec(`CREATE TABLE IF NOT EXISTS bots (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '',
+    model TEXT, color TEXT NOT NULL DEFAULT '#f59e0b', tools TEXT NOT NULL DEFAULT '[]',
+    hidden INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+    template_id TEXT, first_message TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0
+  )`);
+  database.exec(`CREATE TABLE IF NOT EXISTS bot_tasks (
+    id TEXT PRIMARY KEY, bot_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '', thread_id TEXT, status TEXT NOT NULL DEFAULT 'open',
+    pinned INTEGER NOT NULL DEFAULT 0, snoozed_until INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, last_answer TEXT
+  )`);
+  database.exec("CREATE INDEX IF NOT EXISTS bot_tasks_bot ON bot_tasks(bot_id, updated_at DESC)");
+  database.exec(`CREATE TABLE IF NOT EXISTS webhook_triggers (
+    id TEXT PRIMARY KEY, automation_id TEXT NOT NULL DEFAULT '', filters TEXT NOT NULL DEFAULT '[]',
+    dedupe_key TEXT, secret_hash TEXT, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL DEFAULT 0
+  )`);
+  database.exec(`CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, trigger_id TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', dedupe_key TEXT, summary TEXT NOT NULL DEFAULT ''
+  )`);
+  database.exec("CREATE INDEX IF NOT EXISTS webhook_deliveries_trigger ON webhook_deliveries(trigger_id, at DESC)");
+  database.exec(`CREATE TABLE IF NOT EXISTS note_threads (
+    note_path TEXT NOT NULL, thread_id TEXT NOT NULL, PRIMARY KEY (note_path, thread_id)
+  )`);
+  database.exec(`CREATE TABLE IF NOT EXISTS memory_reverts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, note_path TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+    at INTEGER NOT NULL DEFAULT 0
+  )`);
 }
 
 export const closeDb = () => {

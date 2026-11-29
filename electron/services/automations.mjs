@@ -19,6 +19,9 @@ const rowToAutomation = (row) => ({
   enabled: row.enabled === 1,
   created_at: row.created_at,
   last_run_at: row.last_run_at ?? null,
+  // Slice 6: the thread this automation belongs to ("" = unbound), and the
+  // "webhook" kind, which never runs on a schedule — only on a signed POST.
+  thread_id: row.thread_id ?? "",
 });
 
 const rowToRun = (row) => ({
@@ -39,6 +42,10 @@ function validName(name) {
 
 /** Validates kind/hour/minute/interval, as the Rust save did. */
 function validateShape(a) {
+  if (a.kind === "webhook") {
+    // A webhook automation never runs on a schedule; the trigger fires it.
+    return;
+  }
   if (a.kind === "daily") {
     if (!Number.isInteger(a.hour) || a.hour < 0 || a.hour > 23) {
       throw AppError.invalidInput("A daily automation needs an hour of the day (0–23).");
@@ -55,7 +62,7 @@ function validateShape(a) {
       throw AppError.invalidInput("The interval must be between 5 minutes and a day.");
     }
   } else {
-    throw AppError.invalidInput("Automations are daily, hourly or every-N-minutes.");
+    throw AppError.invalidInput("Automations are daily, hourly, every-N-minutes, or webhook.");
   }
 }
 
@@ -83,16 +90,17 @@ export function automationsSave(automation) {
   validateShape(shape);
   const prompt = String(a.prompt ?? "").trim();
   if (!prompt) throw AppError.invalidInput("Write the prompt the automation sends.");
+  const threadId = typeof a.thread_id === "string" ? a.thread_id.slice(0, 64) : "";
   const now = Math.floor(Date.now() / 1000);
   const id = a.id && typeof a.id === "string" ? a.id : `auto_${crypto.randomUUID().slice(0, 8)}`;
   run(
-    `INSERT INTO automations (id, name, prompt, kind, hour, minute, interval_minutes, enabled, created_at, last_run_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO automations (id, name, prompt, kind, hour, minute, interval_minutes, enabled, created_at, last_run_at, thread_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name, prompt = excluded.prompt, kind = excluded.kind,
        hour = excluded.hour, minute = excluded.minute, interval_minutes = excluded.interval_minutes,
-       enabled = excluded.enabled`,
-    id, name, prompt, kind, shape.hour, shape.minute, shape.interval_minutes, a.enabled === false ? 0 : 1, now, null,
+       enabled = excluded.enabled, thread_id = excluded.thread_id`,
+    id, name, prompt, kind, shape.hour, shape.minute, shape.interval_minutes, a.enabled === false ? 0 : 1, now, null, threadId,
   );
   emitEvent("automations-changed", null);
   return state();
@@ -103,6 +111,24 @@ export function automationsDelete(id) {
   run(`DELETE FROM automation_runs WHERE automation_id = ?`, String(id));
   emitEvent("automations-changed", null);
   return state();
+}
+
+/** One automation row, or null. Slice 6's webhooks and bots read this. */
+export function getAutomation(id) {
+  const row = get(`SELECT * FROM automations WHERE id = ?`, String(id));
+  return row ? rowToAutomation(row) : null;
+}
+
+/** Record a run from outside automationsRunNow (webhook triggers). */
+export function recordAutomationRun(id, ok, answer, ms) {
+  const row = get(`SELECT * FROM automations WHERE id = ?`, String(id));
+  if (!row) return;
+  run(
+    `INSERT INTO automation_runs (automation_id, name, at, ok, answer, ms) VALUES (?, ?, ?, ?, ?, ?)`,
+    row.id, row.name, Math.floor(Date.now() / 1000), ok ? 1 : 0, String(answer ?? "").slice(0, 4000), Math.max(0, Math.round(ms ?? 0)),
+  );
+  run(`UPDATE automations SET last_run_at = ? WHERE id = ?`, Math.floor(Date.now() / 1000), row.id);
+  emitEvent("automations-changed", null);
 }
 
 /** Run one automation now, through whatever model chat would use. */

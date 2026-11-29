@@ -11,7 +11,7 @@
   import { chatModes, dev, flag, moduleOn } from "../lib/dev.svelte";
   import { CHAT_OPTIONS_KEY, isChatMode, isPermissionMode, MODE_ICONS, onSharedApprovalMode, type PendingApproval } from "../lib/chatModes";
   import { approvalTimers, loadApprovalTimers } from "../lib/approvalTimers.svelte";
-  import { requestSettings } from "../lib/nav.svelte";
+  import { requestSettings, screenRequest } from "../lib/nav.svelte";
   import { showToast } from "../lib/toast.svelte";
   import { branchCount as branchCountAt, saveBranch, swapBranch } from "../lib/branches.svelte";
   import { clearDraft, draftKey, loadDraft, saveDraft } from "../lib/composerDrafts";
@@ -20,7 +20,7 @@
   import ToolApprovalModal from "../components/ToolApprovalModal.svelte";
   import ChatSettingsSheet from "../components/ChatSettingsSheet.svelte";
   import ChatSearchBar from "../components/ChatSearchBar.svelte";
-  import type { ApprovalMode, ChatAttachment, CloudConfigStatus, ChatMessage, ChatModeId, ChatThread, EngineStatusEvent, McpServer, MessagePart, ModelChoice, ModelChoices, Skill, Starter, ToolAction, ToolExecutionResponse } from "../lib/api/bindings";
+  import type { ApprovalMode, Automation, ChatAttachment, CloudConfigStatus, ChatMessage, ChatModeId, ChatThread, EngineStatusEvent, McpServer, MessagePart, ModelChoice, ModelChoices, Skill, Starter, ToolAction, ToolExecutionResponse, UsageSpend } from "../lib/api/bindings";
   import MessageBubble from "../components/MessageBubble.svelte";
   import ChatHeader from "../components/ChatHeader.svelte";
   import ChatEmptyState from "../components/ChatEmptyState.svelte";
@@ -70,6 +70,60 @@
   };
   let activeThreadId = $state<string | null>(null);
   let activeThreadTitle = $state<string>("New Conversation");
+
+  // Slice 6: the per-turn memory inspector (which memories this turn was
+  // given), the per-thread automations panel, and the spend-cap banner.
+  let lastMemoryUsed = $state<{ path: string; title: string; source: string }[]>([]);
+  let threadAutomations = $state<Automation[]>([]);
+  let showThreadAutomations = $state(false);
+  let spendBanner = $state<UsageSpend | null>(null);
+  let spendLoaded = $state(false);
+
+  const loadThreadAutomations = async (threadId: string | null) => {
+    if (!threadId) {
+      threadAutomations = [];
+      return;
+    }
+    try {
+      threadAutomations = await api.threadAutomations(threadId);
+    } catch {
+      threadAutomations = [];
+    }
+  };
+
+  const loadSpendBanner = async () => {
+    if (spendLoaded) return;
+    spendLoaded = true;
+    try {
+      spendBanner = await api.usageSpend(30);
+    } catch {
+      spendBanner = null;
+    }
+  };
+
+  const toggleThreadAutomation = async (a: Automation) => {
+    try {
+      const state = await api.automationsSave({ ...a, enabled: !a.enabled });
+      threadAutomations = state.automations.filter((x) => x.thread_id === activeThreadId);
+    } catch (e: unknown) {
+      showToast(errorMessage(e), "error");
+    }
+  };
+
+  const runThreadAutomation = async (a: Automation) => {
+    try {
+      await api.automationsRunNow(a.id);
+      showToast(`${a.name} is running now.`);
+    } catch (e: unknown) {
+      showToast(errorMessage(e), "error");
+    }
+  };
+
+  $effect(() => {
+    const id = activeThreadId;
+    void loadThreadAutomations(id);
+    void loadSpendBanner();
+  });
   // The project folder this chat works in; null for a plain chat in the
   // shared workspace.
   let activeFolder = $state<string | null>(null);
@@ -1490,6 +1544,10 @@
             setTodos(parts(), event.payload.items);
           } else if (event.type === "subagent_step") {
             addSubagentStep(parts(), event.payload.id, event.payload.step, event.payload.tokens ?? null);
+          } else if (event.type === "memory_used") {
+            // Slice 6: the per-turn memory inspector — which memories this
+            // turn was given, and the limit that capped them.
+            lastMemoryUsed = event.payload.supplied;
           } else if (event.type === "skill_change") {
             setSkillChange(parts(), event.payload);
             void api.skillsList().then((list) => (skills = list)).catch(() => undefined);
@@ -2370,7 +2428,44 @@
     onClose={closeChatSearch}
   />
 
-
+  <!-- Slice 6: spend-cap banner, per-turn memory inspector, per-thread automations. -->
+  {#if spendBanner && (spendBanner.pooled_near || spendBanner.pooled_breached || spendBanner.per_source.some((s) => s.near || s.breached))}
+    <div class={`mx-auto mt-2 max-w-2xl rounded-lg border px-3 py-2 text-sm ${spendBanner.pooled_breached || spendBanner.per_source.some((s) => s.breached) ? "border-red-500/50 bg-red-500/10 text-red-200" : "border-amber-500/50 bg-amber-500/10 text-amber-200"}`} role="alert">
+      {#if spendBanner.pooled_breached}
+        Over the pooled spend cap (${spendBanner.total_usd.toFixed(2)} of ${spendBanner.pooled_usd?.toFixed(2)} in 30 days). Caps warn, they never block an answer — see Usage to raise or clear it.
+      {:else if spendBanner.pooled_near}
+        Near the pooled spend cap: ${spendBanner.total_usd.toFixed(2)} of ${spendBanner.pooled_usd?.toFixed(2)} ({spendBanner.pooled_pct}%) in 30 days.
+      {:else}
+        Near a per-source spend limit: {spendBanner.per_source.filter((s) => s.near || s.breached).map((s) => `${s.source} ${s.pct}%`).join(", ")}.
+      {/if}
+    </div>
+  {/if}
+  {#if lastMemoryUsed.length > 0 || threadAutomations.length > 0}
+    <div class="mx-auto mt-2 flex max-w-2xl flex-wrap items-center gap-2 px-1 text-xs">
+      {#if lastMemoryUsed.length > 0}
+        <span class="rounded-full border border-ink-700 bg-ink-900 px-2 py-0.5 text-ink-300" title={lastMemoryUsed.map((m) => `${m.title} (${m.source})`).join("\n")}>
+          Memory this turn: {lastMemoryUsed.map((m) => m.title).join(", ")}
+        </span>
+      {/if}
+      {#if threadAutomations.length > 0}
+        <button type="button" class="rounded-full border border-ink-700 bg-ink-900 px-2 py-0.5 text-ink-300 hover:text-ink-50" onclick={() => (showThreadAutomations = !showThreadAutomations)}>
+          Automations for this thread ({threadAutomations.filter((a) => a.enabled).length}/{threadAutomations.length}) {showThreadAutomations ? "▾" : "▸"}
+        </button>
+      {/if}
+    </div>
+    {#if showThreadAutomations && threadAutomations.length > 0}
+      <div class="mx-auto mt-1 max-w-2xl space-y-1 px-1">
+        {#each threadAutomations as a (a.id)}
+          <div class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs">
+            <span class="min-w-0 flex-1 truncate text-ink-200">{a.name} <span class="text-ink-500">· {a.kind}{a.enabled ? "" : " · off"}</span></span>
+            <button type="button" class="rounded px-1.5 py-0.5 text-ink-300 hover:bg-veil/5" onclick={() => void toggleThreadAutomation(a)}>{a.enabled ? "Turn off" : "Turn on"}</button>
+            <button type="button" class="rounded px-1.5 py-0.5 text-ink-300 hover:bg-veil/5" onclick={() => void runThreadAutomation(a)}>Run now</button>
+            <button type="button" class="rounded px-1.5 py-0.5 text-ink-300 hover:bg-veil/5" onclick={() => { screenRequest.screen = "automations"; screenRequest.tick += 1; }}>Edit</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {/if}
 
   <ChatComposer
     {run}

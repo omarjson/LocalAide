@@ -349,7 +349,7 @@ export interface Automation {
   id: string;
   name: string;
   prompt: string;
-  /** "daily" | "hourly" | "every" */
+  /** "daily" | "hourly" | "every" | "webhook" (webhook never runs on a schedule) */
   kind: string;
   hour: number | null;
   minute: number | null;
@@ -357,6 +357,8 @@ export interface Automation {
   enabled: boolean;
   created_at: number;
   last_run_at: number | null;
+  /** The thread this automation belongs to ("" = unbound). Slice 6. */
+  thread_id?: string;
 }
 
 export interface AutomationRun {
@@ -371,6 +373,182 @@ export interface AutomationRun {
 export interface AutomationsState {
   automations: Automation[];
   runs: AutomationRun[];
+}
+
+// Slice 6: memory settings, usage prices/limits/spend, webhooks, bots,
+// bot tasks, skill sources/scopes, running subagents.
+
+export interface MemorySettings {
+  enabled: boolean;
+  remember_conversations: boolean;
+  model: string | null;
+  agent_access: "none" | "read" | "read_write";
+  per_turn_limit: number;
+}
+
+export interface MemoryImportProfile {
+  format: string;
+  root: string;
+  label: string;
+  count: number;
+  files: string[];
+  preview: { file: string; title: string; first: string }[];
+}
+
+export interface MemoryImportResult {
+  imported: { path: string; title: string }[];
+  skipped: { file: string; reason: string }[];
+  total: number;
+}
+
+export interface MemoryRevert {
+  id: number;
+  note_path: string;
+  title: string;
+  at: number;
+  content: string;
+  tags: string[];
+}
+
+export interface NoteAttachment {
+  name: string;
+  path: string;
+  size: number;
+  modified: number;
+}
+
+export interface UsagePriceRow {
+  model: string;
+  input_usd_per_m: number;
+  output_usd_per_m: number;
+  cache_usd_per_m: number | null;
+  map_to: string | null;
+}
+
+export interface UsageLimits {
+  per_source: { source: string; usd: number }[];
+  pooled_usd: number | null;
+  notify_at_pct: number;
+}
+
+export interface UsageSpend {
+  days: number;
+  total_usd: number;
+  unpriced_answers: number;
+  per_source: { source: string; usd: number; answers: number; unpriced: number; limit_usd: number | null; pct: number | null; breached: boolean; near: boolean }[];
+  per_model: { model: string; usd: number; answers: number }[];
+  pooled_usd: number | null;
+  pooled_pct: number | null;
+  pooled_breached: boolean;
+  pooled_near: boolean;
+  notify_at_pct: number;
+}
+
+export interface WebhookTrigger {
+  id: string;
+  automation_id: string;
+  filters: { path: string; op: string; value: string | null }[];
+  dedupe_key: string | null;
+  enabled: boolean;
+  created_at: number;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  trigger_id: string;
+  at: number;
+  status: string;
+  dedupe_key: string | null;
+  summary: string;
+}
+
+export interface WebhooksState {
+  triggers: WebhookTrigger[];
+  deliveries: WebhookDelivery[];
+}
+
+export interface WebhookCreated {
+  trigger: WebhookTrigger;
+  secret: string;
+  url_path: string;
+}
+
+export interface BotTemplate {
+  id: string;
+  name: string;
+  purpose: string;
+  instructions: string;
+  first_message: string;
+}
+
+export interface Bot {
+  id: string;
+  name: string;
+  instructions: string;
+  model: string | null;
+  color: string;
+  tools: string[];
+  hidden: boolean;
+  deleted: boolean;
+  template_id: string | null;
+  first_message: string;
+  created_at: number;
+}
+
+export interface BotsState {
+  bots: Bot[];
+  templates: BotTemplate[];
+}
+
+export interface BotPackage {
+  format: string;
+  version: number;
+  bot: { name: string; instructions: string; model: string | null; color: string; tools: string[]; first_message: string };
+  memory: string;
+}
+
+export interface BotMemory {
+  this_bot: string;
+  all_bots: string;
+}
+
+export interface BotTask {
+  id: string;
+  bot_id: string;
+  title: string;
+  body: string;
+  thread_id: string | null;
+  status: "open" | "done" | "read" | "snoozed" | "needs_you";
+  pinned: boolean;
+  snoozed_until: number | null;
+  attempts: number;
+  created_at: number;
+  updated_at: number;
+  last_answer: string | null;
+}
+
+export interface SkillSourceRow {
+  name: string;
+  source: string;
+  scope: string;
+  kind: string;
+  detail: string;
+  enabled: boolean;
+  driver?: string;
+  skill?: string;
+  description?: string;
+}
+
+export interface SubagentRow {
+  id: string;
+  parent_thread_id: string | null;
+  title: string;
+  task: string;
+  status: string;
+  started_at: number;
+  finished_at: number | null;
+  summary: string | null;
+  output: string | null;
 }
 
 // Slice 4: beta switches, snapshots, custom themes, and stored config for
@@ -586,6 +764,7 @@ export type ChatStreamEvent =
   | { type: "question"; payload: { id: string; question: string; options: string[]; multiple: boolean; items?: QuestionItem[] } }
   | { type: "todos"; payload: { items: TodoItem[] } }
   | { type: "subagent_step"; payload: { id: string; step: string; tokens?: number | null } }
+  | { type: "memory_used"; payload: { supplied: { path: string; title: string; source: string }[]; limit: number; access: string } }
   | { type: "skill_change"; payload: { id: string; change_id: string; name: string; action: string } };
 
 /** How much the chat asks before tools run: Plan mode, Ask before changes,

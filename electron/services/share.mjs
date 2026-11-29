@@ -18,6 +18,7 @@ import { listThreads, loadThread, saveThread } from "./threads.mjs";
 import { startChat, cancelJob, decideTool } from "./chat.mjs";
 import { engineStatus } from "./engine.mjs";
 import { runSelfTest } from "./selftest.mjs";
+import { mcpHandleRpc, webhookReceive, applySyncNotes, syncNotesForPush } from "./slice6.mjs";
 import { updateConfig } from "../core/config.mjs";
 import {
   cleanScopes,
@@ -345,6 +346,30 @@ function readBody(req) {
   });
 }
 
+/** Reads the raw request bytes (webhook HMAC is computed over these). */
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"] ?? 0);
+    if (declared > MAX_BODY) {
+      reject(new Error("The request is too large."));
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY) {
+        reject(new Error("The request is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", () => reject(new Error("The request could not be read.")));
+  });
+}
+
 /** One request to the share server. */
 async function handle(req, res, shared, state) {
   const url = req.url ?? "/";
@@ -354,6 +379,22 @@ async function handle(req, res, shared, state) {
   // A small public health check: no token, no data, just "we are up".
   if (method === "GET" && urlPath === "/health") {
     jsonRes(res, { ok: true, service: "localaide-share" });
+    return;
+  }
+
+  // Inbound webhooks are public and HMAC-signed (slice 6): the signature,
+  // not a session token, authenticates them — so this route sits before
+  // the token gate. Unknown trigger ids answer the same shape as a bad
+  // signature, so probing cannot enumerate triggers.
+  if (method === "POST" && urlPath.startsWith("/webhooks/")) {
+    const triggerId = urlPath.slice("/webhooks/".length).split("/")[0];
+    try {
+      const raw = await readRawBody(req);
+      const result = await webhookReceive(triggerId, raw, req.headers["x-localaide-signature"] ?? "");
+      jsonRes(res, { status: result.status, detail: result.detail }, result.status === "delivered" ? 200 : 202);
+    } catch (e) {
+      errorRes(res, 400, String(e?.message ?? e));
+    }
     return;
   }
 
@@ -387,7 +428,7 @@ async function handle(req, res, shared, state) {
     res.end(SCRIPT);
     return;
   }
-  if (!urlPath.startsWith("/api/")) {
+  if (urlPath !== "/mcp" && !urlPath.startsWith("/api/")) {
     errorRes(res, 404, "Not found.");
     return;
   }
@@ -531,6 +572,56 @@ async function handle(req, res, shared, state) {
     });
     if (!state.stopping) res.write(`${JSON.stringify({ type: "report", payload: report })}\n`);
     res.end();
+    return;
+  }
+  // LocalAide as an MCP server (slice 6, row 15): one JSON-RPC 2.0 server
+  // at /mcp. Any authenticated token may call the read-only tools; the
+  // write tools (create note, ask) need a client token with the mcp scope.
+  if (urlPath === "/mcp") {
+    if (method === "GET") {
+      jsonRes(res, { service: "localaide-mcp", protocol: "2024-11-05", tools: ["localaide_describe", "localaide_list_threads", "localaide_search_memory", "localaide_create_note", "localaide_ask"] });
+      return;
+    }
+    if (method !== "POST") {
+      errorRes(res, 405, "POST a JSON-RPC 2.0 request to /mcp.");
+      return;
+    }
+    const canWrite = client ? (client.scopes ?? []).includes("mcp") : false;
+    try {
+      const body = await readBody(req);
+      const result = await mcpHandleRpc(body, canWrite);
+      if (result === null) {
+        res.statusCode = 202;
+        secureHeaders(res, "application/json; charset=utf-8");
+        res.end("");
+        return;
+      }
+      jsonRes(res, result);
+    } catch (e) {
+      errorRes(res, 400, String(e?.message ?? e));
+    }
+    return;
+  }
+  // Memory sync with the hub (slice 6, row 3): GET returns this machine's
+  // notes, POST merges the caller's notes (newer wins, losers kept 30
+  // days for revert). Any authenticated token may sync — the node's
+  // pairing link is the trust the hub enrolled with; a client token with
+  // the memory_sync scope is the tighter alternative.
+  if (urlPath === "/api/memory-sync") {
+    if (method === "GET") {
+      jsonRes(res, { notes: syncNotesForPush() });
+      return;
+    }
+    if (method === "POST") {
+      try {
+        const body = await readBody(req);
+        jsonRes(res, applySyncNotes(body.notes ?? []));
+      } catch (e) {
+        errorRes(res, 400, String(e?.message ?? e));
+      }
+      return;
+    }
+    errorRes(res, 405, "GET or POST /api/memory-sync.");
     return;
   }
   errorRes(res, 404, "Not found.");

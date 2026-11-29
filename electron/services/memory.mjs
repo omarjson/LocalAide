@@ -278,12 +278,20 @@ export function searchNotes(query, queryVector) {
 /**
  * The recall block for a chat: pinned notes always, then the best keyword
  * matches from the library and the notes, capped to a few hundred words.
+ * Also reports which notes were supplied, for the per-turn memory
+ * inspector (slice 6): each entry is {path, title, source}.
  */
-export function memoryContext(query) {
+export function memoryContextDetail(query, limit = 5) {
   const blocks = [];
+  const supplied = [];
   const pinned = pinnedContext();
-  if (pinned) blocks.push(pinned);
-  if (query.trim()) {
+  if (pinned) {
+    blocks.push(pinned);
+    for (const note of pinnedNotes()) {
+      if (supplied.length < limit) supplied.push({ path: note.path, title: note.title, source: "pinned" });
+    }
+  }
+  if (String(query ?? "").trim()) {
     try {
       const hits = searchLibrary(query, 6);
       if (hits.length) {
@@ -293,12 +301,21 @@ export function memoryContext(query) {
               .map((h, i) => `[${i + 1}] ${h.title} (${h.path}): ${h.snippet}`)
               .join("\n"),
         );
+        for (const h of hits) {
+          if (supplied.length >= limit) break;
+          if (supplied.some((s) => s.path === h.path)) continue;
+          supplied.push({ path: h.path, title: h.title, source: "recall" });
+        }
       }
     } catch {
       /* recall must never break the chat */
     }
   }
-  return blocks.join("\n\n");
+  return { text: blocks.join("\n\n"), supplied };
+}
+
+export function memoryContext(query) {
+  return memoryContextDetail(query).text;
 }
 
 // ---- Suggested notes (the review queue) ------------------------------

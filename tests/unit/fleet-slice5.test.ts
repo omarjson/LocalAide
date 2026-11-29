@@ -75,7 +75,7 @@ test("cleanScopes drops unknown scopes and never returns empty", () => {
   assert.deepEqual(cleanScopes(["read", "bogus", "chat", "read"]), ["read", "chat"]);
   assert.deepEqual(cleanScopes(["bogus"]), ["read"]);
   assert.deepEqual(cleanScopes("read"), ["read"]);
-  assert.deepEqual(CLIENT_SCOPES, ["read", "chat", "write", "terminal", "filesystem"]);
+  assert.deepEqual(CLIENT_SCOPES, ["read", "chat", "write", "terminal", "filesystem", "mcp", "memory_sync"]);
 });
 
 // ---- share clients -------------------------------------------------------------

@@ -15,7 +15,7 @@
   import { api, errorMessage as errMsg } from "../lib/api/client";
   import { openInBrowser } from "../lib/links";
   import { dur, enterScreen, flipOptions, motion, stagger } from "../lib/motion";
-  import type { RemoteSkill, RemoteSkillDetail, Skill, SkillSource, SkillSuggestion } from "../lib/api/bindings";
+  import type { RemoteSkill, RemoteSkillDetail, Skill, SkillSource, SkillSourceRow, SkillSuggestion } from "../lib/api/bindings";
 
   type View = "mine" | "discover";
   let view = $state<View>("mine");
@@ -67,10 +67,24 @@
     }
   };
 
+  // Slice 6: skill sources/scopes + per-provider built-in skills.
+  let sourceRows = $state<SkillSourceRow[]>([]);
+  let sourceRowsError = $state<string | null>(null);
+
   onMount(() => {
     void refresh();
     void api.skillsSources().then((list) => { sources = list; }).catch(() => { sources = []; });
+    void api.skillSourcesScopes().then((rows) => { sourceRows = rows; }).catch((e: unknown) => { sourceRowsError = errMsg(e); });
   });
+
+  const toggleProviderSkill = async (row: SkillSourceRow) => {
+    if (!row.driver || !row.skill) return;
+    try {
+      sourceRows = await api.providerSkillSet(row.driver, row.skill, !row.enabled);
+    } catch (e: unknown) {
+      sourceRowsError = errMsg(e);
+    }
+  };
 
   const shownSkills = $derived(
     skills.filter((s) => {
@@ -288,6 +302,29 @@
     </div>
   {/if}
   {#if actionError}<div class="mb-4"><ErrorBanner message={actionError} onRetry={() => void refresh()} onDismiss={() => actionError = null} /></div>{/if}
+
+  <!-- Slice 6: sources/scopes + per-provider built-in skills. -->
+  <details class="mb-5 rounded-lg border border-ink-700 bg-ink-900 p-4">
+    <summary class="cursor-pointer font-semibold text-ink-50">Sources &amp; scopes — where skills come from</summary>
+    <p class="mt-1 text-sm text-ink-400">Your own skills are personal (the skills folder). Built-in skills ship with the coding-agent providers; switch one off and its provider stops offering it. Message-named ones (Development discipline, LocalAide Docs) load when a chat message names them.</p>
+    {#if sourceRowsError}<p class="mt-2 text-sm text-amber-300">{sourceRowsError}</p>{/if}
+    {#if sourceRows.length > 0}
+      <ul class="mt-3 space-y-1">
+        {#each sourceRows as row (row.source + row.scope + row.detail)}
+          <li class="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 px-3 py-2 text-sm">
+            <span class="rounded-full bg-veil/5 px-2 py-0.5 text-xs text-ink-300">{row.source} · {row.scope}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-ink-100">{row.name}</span>
+              <span class="block truncate text-xs text-ink-500">{row.detail}{row.description ? ` — ${row.description}` : ""}</span>
+            </span>
+            {#if row.kind === "skill"}
+              <Button onclick={() => void toggleProviderSkill(row)}>{row.enabled ? "On" : "Off"}</Button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </details>
 
   {#key view}
   <div in:fly={enterScreen()}>
