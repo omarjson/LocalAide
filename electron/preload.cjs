@@ -4,7 +4,12 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
-let nextId = 0;
+// Channel ids are unique per window: the main process passes a per-window
+// base (`--localaide-channel-base`, 0 for the main window, 1_000_000 and up
+// for pop-outs), so streamed frames can be routed back to the window that
+// created the channel instead of colliding across windows.
+const channelBaseArg = process.argv.find((arg) => arg.startsWith("--localaide-channel-base="));
+let nextId = channelBaseArg ? Number(channelBaseArg.split("=")[1]) || 0 : 0;
 const callbacks = new Map();
 
 // Channel<T>: an id the backend streams frames to.
@@ -47,6 +52,13 @@ ipcRenderer.on("localaide:event", (_event, { name, payload }) => {
 });
 ipcRenderer.on("localaide:window", (_event, state) => {
   window.dispatchEvent(new CustomEvent("localaide:window", { detail: state }));
+});
+
+// Native menu actions arrive here and are re-dispatched as DOM events; the
+// app listens for them and runs them through the same shortcut dispatcher
+// as the keyboard.
+ipcRenderer.on("localaide:menu-action", (_event, action) => {
+  window.dispatchEvent(new CustomEvent("localaide:menu-action", { detail: action }));
 });
 
 // Invoke: serialize channels to ids, restore errors with their code.
@@ -98,6 +110,7 @@ contextBridge.exposeInMainWorld("__LOCALAIDE__", {
     toggleMaximize: () => ipcRenderer.invoke("localaide:window-control", "toggle-maximize"),
     close: () => ipcRenderer.invoke("localaide:window-control", "close"),
     isMaximized: () => ipcRenderer.invoke("localaide:window-maximized"),
+    popoutChat: (threadId) => ipcRenderer.invoke("localaide:window-popout", threadId),
     onMaximized: (cb) => {
       const handler = (_event, state) => cb(state?.maximized === true);
       ipcRenderer.on("localaide:window", handler);

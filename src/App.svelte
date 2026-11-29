@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { popoutChat } from "./lib/platform/tauri";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
@@ -12,6 +14,12 @@
   import { SCREEN_REGISTRY, screenForKey, type ScreenId } from "./lib/screens";
   import { loadVoice } from "./lib/voice.svelte";
   import { refreshShare, share } from "./lib/share.svelte";
+  import { DEFAULT_SHORTCUTS, resolveShortcutCommand, whenMatches, type ShortcutContext } from "./lib/shortcuts";
+  import { createNavHistory, navBack, navForward, navPush, type NavHistory } from "./lib/navHistory";
+  import { takeClosedView } from "./lib/closedViews";
+  import { browserRequest } from "./lib/browserNav.svelte";
+  import { openBrowserUrl, restoreBrowserHistory, restoreBrowserTabs } from "./lib/browserTabs.svelte";
+  import { popoutThreadId } from "./lib/popout";
   import MarkdownDoc from "./components/MarkdownDoc.svelte";
   import TitleBar from "./components/TitleBar.svelte";
   import Modal from "./components/Modal.svelte";
@@ -32,6 +40,8 @@
   import UsageScreen from "./screens/UsageScreen.svelte";
   import AutomationsScreen from "./screens/AutomationsScreen.svelte";
   import SidebarChats from "./components/SidebarChats.svelte";
+  import SidebarActivity from "./components/SidebarActivity.svelte";
+  import BrowserScreen from "./screens/BrowserScreen.svelte";
   import ChatSearchModal from "./components/ChatSearchModal.svelte";
   import SessionPicker from "./components/SessionPicker.svelte";
   import MultiRunModal from "./components/MultiRunModal.svelte";
@@ -80,6 +90,25 @@
       return false;
     }
   })());
+  // The sidebar's activity view (Mod+Alt+U): what needs attention right
+  // now, instead of the full chat list. GOAT's `sidebar.toggleActivity`
+  // switches its sidebar the same way. Remembered for the next launch.
+  const ACTIVITY_KEY = "localaide-sidebar-activity";
+  let activityView = $state((() => {
+    try {
+      return localStorage.getItem(ACTIVITY_KEY) === "on";
+    } catch {
+      return false;
+    }
+  })());
+  const toggleActivity = () => {
+    activityView = !activityView;
+    try {
+      localStorage.setItem(ACTIVITY_KEY, activityView ? "on" : "off");
+    } catch {
+      // Storage can be unavailable; the choice still applies now.
+    }
+  };
   const toggleSidebar = () => {
     // On narrow windows the sidebar is off-canvas, so the same shortcut
     // opens the drawer instead of toggling a collapse nobody can see.
@@ -118,16 +147,26 @@
       if (!restoreTabs()) seedTab(chats.activeFolder);
     }
   });
+  // The browser stays loaded once opened too, so its tabs keep their pages
+  // while another screen is shown.
+  let browserMounted = $state(false);
+  $effect(() => {
+    if (screen === "browser") browserMounted = true;
+  });
   // Where each screen was scrolled, so coming back keeps the place.
   let canvasEl = $state<HTMLElement>();
   const scrollTops: Partial<Record<Screen, number>> = {};
 
+  // Screen navigation history (Mod+[ / Mod+]): the screens visited, so
+  // back and forward walk them instead of guessing.
+  let navHistory = $state(createNavHistory());
   /** Shows a screen. Returns false when setup is busy and the screen stays. */
-  const navigate = (s: Screen): boolean => {
+  const navigate = (s: Screen, fromHistory = false): boolean => {
     if (setupBusy && s !== "setup") {
       showToast("Wait for the download to finish, or cancel it first.");
       return false;
     }
+    if (!fromHistory) navHistory = navPush(navHistory, s);
     // The memory share for models can change in Settings, so read it again.
     if (screen === "settings" && s !== "settings") void refreshProbe();
     if (screen && canvasEl) scrollTops[screen] = canvasEl.scrollTop;
@@ -139,6 +178,138 @@
     });
     return true;
   };
+
+  const goNavBack = () => {
+    const step = navBack(navHistory);
+    if (!step) return;
+    navHistory = step.history;
+    navigate(step.screen as Screen, true);
+  };
+  const goNavForward = () => {
+    const step = navForward(navHistory);
+    if (!step) return;
+    navHistory = step.history;
+    navigate(step.screen as Screen, true);
+  };
+
+  /** Reopens the most recently closed tab — chat or browser — or says
+      there is nothing waiting when the stack is empty. */
+  const reopenClosedView = () => {
+    const view = takeClosedView();
+    if (!view) {
+      showToast("Nothing to reopen.");
+      return;
+    }
+    if (view.kind === "chat") {
+      const saved = chats.threads.find((t) => t.id === view.threadId);
+      if (navigate("chat")) {
+        openChat(
+          saved ?? {
+            id: view.threadId,
+            title: view.title,
+            created_at: 0,
+            updated_at: 0,
+            message_count: 0,
+            folder: view.folder,
+          },
+        );
+      }
+    } else if (navigate("browser")) {
+      openBrowserUrl(view.url);
+    }
+  };
+
+  /** The focus context a shortcut's `when` clause is evaluated against. */
+  const shortcutContext = (target: HTMLElement | null): ShortcutContext => {
+    const editable =
+      !!target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+    return {
+      editableFocus: editable,
+      commandPaletteOpen: cmdOpen,
+      modalOpen:
+        showHelp || chatSearchOpen || sessionPickerOpen || compareOpen || fusionOpen || updateModalOpen || legal.open !== null,
+      browserFocus: screen === "browser" && document.activeElement?.tagName === "WEBVIEW",
+      terminalFocus: false,
+    };
+  };
+
+  // The native menu and the keyboard both dispatch through here, so one
+  // action has one implementation. A menu accelerator and the page keydown
+  // can both deliver the same shortcut on some platforms; the 100ms guard
+  // keeps the second delivery from toggling the action straight back.
+  const lastDispatched = new Map<string, number>();
+  const runShortcut = (id: string): void => {
+    const now = Date.now();
+    if (now - (lastDispatched.get(id) ?? 0) < 100) return;
+    lastDispatched.set(id, now);
+    switch (id) {
+      case "commandPalette.toggle":
+        if (moduleOn("command_palette")) cmdOpen = !cmdOpen;
+        break;
+      case "sidebar.toggle":
+        toggleSidebar();
+        break;
+      case "sidebar.toggleActivity":
+        toggleActivity();
+        break;
+      case "chat.new":
+        if (navigate("chat")) {
+          newChat(chats.activeFolder);
+          showToast("New chat ready");
+        }
+        break;
+      case "view.reopenClosed":
+        reopenClosedView();
+        break;
+      case "navigation.back":
+        goNavBack();
+        break;
+      case "navigation.forward":
+        goNavForward();
+        break;
+      case "browser.open":
+        navigate("browser");
+        break;
+      case "tab.closeActive":
+        // Never strand the chat with no tab: the last tab stays.
+        if (screen === "chat" && chats.tabs.length > 1 && chats.activeTabKey) {
+          closeTab(chats.activeTabKey);
+        }
+        break;
+      case "settings.open":
+        navigate("settings");
+        break;
+      case "zoom.in":
+        void nudgeScale(0.1);
+        break;
+      case "zoom.out":
+        void nudgeScale(-0.1);
+        break;
+      case "zoom.reset":
+        void nudgeScale(0);
+        break;
+      case "search.focus":
+        navigate("search");
+        break;
+      case "help.toggle":
+        showHelp = !showHelp;
+        break;
+      case "help.shortcuts":
+        showHelp = true;
+        break;
+      case "window.minimize":
+        void getCurrentWindow().minimize().catch(() => undefined);
+        break;
+    }
+  };
+
+  // A pop-out window shows one chat and nothing else: no sidebar, no
+  // footer, no setup wizard, no tab restore.
+  const popoutMode = popoutThreadId() !== null;
 
   // The model engine downloads the first time a model loads.
   let engineDownload = $state<EngineDownloadEvent | null>(null);
@@ -178,6 +349,19 @@
     });
   });
 
+  // A link Alt+clicked (or anything else) asking for the in-app browser:
+  // show the browser and open the URL in a new tab.
+  let handledBrowserTick = 0;
+  $effect(() => {
+    const tick = browserRequest.tick;
+    const url = browserRequest.url;
+    if (tick === handledBrowserTick || !url) return;
+    handledBrowserTick = tick;
+    untrack(() => {
+      if (navigate("browser")) openBrowserUrl(url);
+    });
+  });
+
   $effect(() => {
     if (cmdOpen) {
       cmdInput?.focus();
@@ -213,6 +397,11 @@
     { id: "skills", label: "Skills", icon: "skills", group: "Go to", run: () => navigate("skills") },
     { id: "new-chat", label: "New chat", hint: `${mod}N`, icon: "plus", group: "Actions", run: () => { if (navigate("chat")) newChat(chats.activeFolder); } },
     { id: "sidebar", label: "Collapse or expand the sidebar", hint: `${mod}B`, icon: "sidebar", group: "Actions", run: toggleSidebar },
+    { id: "activity", label: "Sidebar activity view", hint: `${mod}Alt+U`, icon: "bell", group: "Actions", run: toggleActivity },
+    { id: "reopen-closed", label: "Reopen the last closed tab", hint: `${mod}Shift+T`, icon: "history", group: "Actions", run: reopenClosedView },
+    { id: "browser", label: "Open in-app browser", hint: `${mod}Alt+B`, icon: "globe", group: "Actions", run: () => { navigate("browser"); } },
+    { id: "nav-back", label: "Go back", hint: `${mod}[`, icon: "arrow-left", group: "Actions", run: goNavBack },
+    { id: "nav-forward", label: "Go forward", hint: `${mod}]`, icon: "arrow-right", group: "Actions", run: goNavForward },
     { id: "search-chats", label: "Search chats", icon: "history", group: "Actions", run: () => { chatSearchOpen = true; } },
     { id: "session-picker", label: "Pick a session (saved or open)", icon: "chat", group: "Actions", run: () => { sessionPickerOpen = true; } },
     { id: "compare-models", label: "Compare models", icon: "compare", group: "Actions", run: () => { compareOpen = true; } },
@@ -307,6 +496,7 @@
         cfg.setup_complete || cfg.selected_models?.length || cfg.has_online_providers
           ? "chat"
           : "setup";
+      if (screen) navHistory = navPush(navHistory, screen);
     } catch (e: unknown) {
       startupError = errorMessage(e);
     }
@@ -350,68 +540,79 @@
       }
       await loadDev();
       void applyScale();
-      void loadThreads();
+      await loadThreads();
+      restoreBrowserTabs();
+      restoreBrowserHistory();
       void loadVoice();
       void refreshShare();
-      await decideStartScreen();
+      const popoutId = popoutThreadId();
+      if (popoutId) {
+        // A pop-out window shows one chat and nothing else: no setup
+        // wizard, no tab restore, no update check.
+        screen = "chat";
+        navHistory = navPush(navHistory, "chat");
+        const saved = chats.threads.find((t) => t.id === popoutId);
+        openChat(
+          saved ?? {
+            id: popoutId,
+            title: "Chat",
+            created_at: 0,
+            updated_at: 0,
+            message_count: 0,
+            folder: null,
+          },
+        );
+      } else {
+        await decideStartScreen();
+        // One quiet update check shortly after launch, so a new release is
+        // found without digging through Settings. Never blocks startup.
+        setTimeout(() => {
+          void api.checkForUpdate()
+            .then((res) => {
+              if (res.update_available) autoUpdate = res;
+            })
+            .catch(() => undefined);
+        }, 6000);
+      }
       await refreshProbe();
-      // One quiet update check shortly after launch, so a new release is
-      // found without digging through Settings. Never blocks startup.
-      setTimeout(() => {
-        void api.checkForUpdate()
-          .then((res) => {
-            if (res.update_available) autoUpdate = res;
-          })
-          .catch(() => undefined);
-      }, 6000);
     })();
 
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      // One table, one resolver: the `when` clause decides whether the
+      // shortcut fires in this context (e.g. Cmd+B never fires while
+      // typing in an input).
+      const command = resolveShortcutCommand(e, DEFAULT_SHORTCUTS, shortcutContext(e.target as HTMLElement | null));
+      if (command) {
         e.preventDefault();
-        if (moduleOn("command_palette")) cmdOpen = !cmdOpen;
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b" && !isInput) {
-        e.preventDefault();
-        toggleSidebar();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        if (navigate("chat")) {
-          newChat(chats.activeFolder);
-          showToast("New chat ready");
-        }
-      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        void nudgeScale(0.1);
-      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === "-") {
-        e.preventDefault();
-        void nudgeScale(-0.1);
-      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === "0") {
-        e.preventDefault();
-        void nudgeScale(0);
-      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        navigate("settings");
-      } else if ((e.metaKey || e.ctrlKey) && /^[1-7]$/.test(e.key)) {
+        runShortcut(command.id);
+        return;
+      }
+      // Screen numbers (Mod+1..8) come from the screen registry, not the
+      // table, so the number shown next to a screen is always the key
+      // that opens it.
+      if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
         const target = screenForKey(Number(e.key));
         if (target && navVisible(target.id)) navigate(target.id);
-      } else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !isInput) {
-        e.preventDefault();
-        navigate("search");
+        return;
       }
-
       if (e.key === "Escape") {
         closePalette();
         showHelp = false;
         mobileNav = false;
       }
-      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !isInput) {
-        e.preventDefault();
-        showHelp = !showHelp;
-      }
+    };
+
+    // The native app menu sends its actions here; they go through the
+    // same `when` gate and the same dispatcher as the keyboard, so a menu
+    // accelerator never fires a shortcut its context forbids (e.g. Cmd+B
+    // from the menu while typing in the composer).
+    const onMenuAction = (e: Event) => {
+      const action = (e as CustomEvent<string>).detail;
+      if (typeof action !== "string" || !action) return;
+      const entry = DEFAULT_SHORTCUTS.find((s) => s.id === action);
+      if (entry && !whenMatches(entry.when, shortcutContext(document.activeElement as HTMLElement | null))) return;
+      runShortcut(action);
     };
 
     // An unexpected error shows a message and leaves the screen as it was.
@@ -426,11 +627,13 @@
     };
 
     window.addEventListener("keydown", onKey);
+    window.addEventListener("localaide:menu-action", onMenuAction);
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
 
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("localaide:menu-action", onMenuAction);
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
     };
@@ -445,6 +648,10 @@
     onFocus={focusTab}
     onClose={closeTab}
     onNew={() => newChat(chats.activeFolder)}
+    onPopout={(key) => {
+      const tab = chats.tabs.find((t) => t.key === key);
+      if (tab?.id) popoutChat(tab.id);
+    }}
   />
   <div class="flex flex-1 min-h-0">
   {#if mobileNav}
@@ -454,7 +661,9 @@
   <!-- The title bar above carries no logo or name (on macOS it is just
        the traffic lights and the drag area), so the sidebar starts with
        its actions; on narrow windows it slides in under the
-       title bar rather than over it. -->
+       title bar rather than over it. A pop-out window shows one chat and
+       no sidebar at all. -->
+  {#if !popoutMode}
   <aside class={`fixed lg:relative top-10 bottom-0 lg:top-auto lg:bottom-auto left-0 z-40 shrink-0 bg-ink-950 border-r border-edge lg:border-r-0 flex flex-col px-1.5 pb-1.5 pt-2 transition-[transform,width] duration-300 ease-out w-64 ${collapsed ? 'lg:w-[60px]' : 'lg:w-64'} ${mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`} aria-label="Main navigation">
     <div class="lg:hidden flex h-9 shrink-0 items-center justify-end px-1">
       <button aria-label="Close navigation" onclick={() => mobileNav = false} class="p-2 rounded-md hover:bg-veil/5"><Icon name="close" class="w-4 h-4" /></button>
@@ -463,6 +672,16 @@
       <div class="mx-0.5 mb-1.5 flex h-8 shrink-0 items-center gap-2 px-2.5 text-ink-50">
         <LogoMark class="h-4 w-4 shrink-0" />
         <span class="text-[13px] font-bold uppercase leading-none tracking-[0.04em]">LocalAide</span>
+        <button
+          type="button"
+          onclick={toggleActivity}
+          aria-label={activityView ? "Show all chats" : "Show activity"}
+          aria-pressed={activityView}
+          title={activityView ? "Show all chats" : `Activity (${mod}Alt+U)`}
+          class={`ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors ${activityView ? "bg-veil/10 text-ink-50" : "text-ink-400 hover:bg-veil/5 hover:text-ink-100"}`}
+        >
+          <Icon name="bell" class="h-4 w-4" />
+        </button>
       </div>
     {:else}
       <div class="mb-1.5 flex h-8 shrink-0 items-center justify-center text-ink-50" title="LocalAide">
@@ -489,7 +708,7 @@
         class="mx-auto mb-1 grid h-9 w-9 shrink-0 place-items-center rounded-md text-ink-400 transition-colors hover:bg-veil/5 hover:text-ink-100"
       ><Icon name="plus" class="h-4 w-4" /></button>
     {/if}
-    {#snippet navItem(id: NavId, label: string)}
+    {#snippet navItem(id: NavId, label: string, icon: IconName)}
       <button
         onclick={() => navigate(id)}
         data-nav={id}
@@ -498,23 +717,27 @@
         title={showLabels ? undefined : label}
         class={`nav-item group relative w-full flex items-center h-9 rounded-md text-sm text-left transition-[background-color,color] duration-150 ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} ${screen === id ? 'bg-veil/6 text-ink-50 font-medium' : 'text-ink-400 hover:bg-veil/5 hover:text-ink-100'}`}
       >
-        <span class="nav-ico"><Icon name={id} class="w-[18px] h-[18px] shrink-0" /></span>
+        <span class="nav-ico"><Icon name={icon} class="w-[18px] h-[18px] shrink-0" /></span>
         {#if showLabels}<span class="truncate">{label}</span>{/if}
       </button>
     {/snippet}
     <nav class="flex-1 overflow-y-auto overflow-x-hidden space-y-0.5 pt-1" aria-label="Screens">
       {#each SCREEN_REGISTRY as s (s.id)}
-        {#if s.id !== "settings" && navVisible(s.id)}{@render navItem(s.id, s.label)}{/if}
+        {#if s.id !== "settings" && navVisible(s.id)}{@render navItem(s.id, s.label, s.icon)}{/if}
       {/each}
-      {#if navVisible("skills")}{@render navItem("skills", "Skills")}{/if}
+      {#if navVisible("skills")}{@render navItem("skills", "Skills", "skills")}{/if}
       {#if showLabels && screen !== "setup"}
         <div class="mt-2 border-t border-ink-800">
-          <SidebarChats onOpen={() => navigate("chat")} />
+          {#if activityView}
+            <SidebarActivity onOpen={() => navigate("chat")} />
+          {:else}
+            <SidebarChats onOpen={() => navigate("chat")} />
+          {/if}
         </div>
       {/if}
     </nav>
     <div class="shrink-0 space-y-0.5 pt-1.5 border-t border-ink-800">
-      {@render navItem("settings", "Settings")}
+      {@render navItem("settings", "Settings", "settings")}
       <button
         type="button"
         onclick={toggleSidebar}
@@ -528,8 +751,9 @@
       </button>
     </div>
   </aside>
+  {/if}
 
-  <section bind:this={canvasEl} class={`app-canvas min-h-0 min-w-0 flex-1 flex flex-col bg-ink-900 lg:border-l border-ink-800 ${screen === "chat" ? "overflow-hidden" : "overflow-y-auto"}`}>
+  <section bind:this={canvasEl} class={`app-canvas min-h-0 min-w-0 flex-1 flex flex-col bg-ink-900 lg:border-l border-ink-800 ${screen === "chat" || screen === "browser" ? "overflow-hidden" : "overflow-y-auto"}`}>
     {#if chatMounted && !startupError}
       <div class="min-h-0 flex-1 flex flex-col" class:hidden={screen !== "chat"}>
         {#each chats.tabs as tab (tab.key)}
@@ -548,9 +772,14 @@
         {/each}
       </div>
     {/if}
-    <div class={screen === "chat" ? "hidden" : "flex-1 p-6 md:p-10"}>
+    {#if browserMounted && !startupError}
+      <div class="min-h-0 flex-1 flex flex-col" class:hidden={screen !== "browser"}>
+        <BrowserScreen />
+      </div>
+    {/if}
+    <div class={screen === "chat" || screen === "browser" ? "hidden" : "flex-1 p-6 md:p-10"}>
       {#key screen}
-        <div in:fly={enterScreen()} class={screen === "chat" ? "h-full" : ""}>
+        <div in:fly={enterScreen()} class={screen === "chat" || screen === "browser" ? "h-full" : ""}>
       {#if startupError}
         <div class="max-w-xl mx-auto my-12 p-8 rounded-2xl border border-rose-500/30 bg-rose-950/20 text-center" role="alert">
           <div class="text-rose-300 mb-3 flex justify-center"><Icon name="alert" class="w-7 h-7" /></div>
@@ -570,6 +799,8 @@
         <SetupWizard onFinished={() => { setupBusy = false; void api.markSetupComplete().catch((e: unknown) => showToast(`Setup could not be saved as finished: ${errorMessage(e)}`, "error")); navigate("chat"); }} onBusyChange={(busy) => setupBusy = busy} onSkip={() => { void api.markSetupComplete().catch((e: unknown) => showToast(`Setup could not be saved as finished: ${errorMessage(e)}`, "error")); navigate("chat"); }} />
       {:else if screen === "chat"}
         <!-- The chat lives outside this block, so it is not reloaded. -->
+      {:else if screen === "browser"}
+        <!-- The browser lives outside this block, so its tabs keep their pages. -->
       {:else if screen === "search"}
         <SearchScreen />
       {:else if screen === "memory"}
@@ -591,6 +822,7 @@
   </section>
   </div>
 
+  {#if !popoutMode}
   <footer class="h-7 shrink-0 flex items-center gap-5 border-t border-ink-800 px-4 text-xs text-ink-600 bg-ink-950" aria-label="Status">
     {#if ramTotal > 0}
       <span class="flex items-center gap-2.5"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400/80" aria-hidden="true"></span>{formatBytes(ramUsable)} free of {formatBytes(ramTotal)}</span>
@@ -627,6 +859,7 @@
       <span class="debug-chip" title={`Developer effects on: ${activeFlags.join(", ")}`}><Icon name="flask" class="h-3.5 w-3.5" />{activeFlags.length} debug {activeFlags.length === 1 ? "flag" : "flags"}</span>
     {/if}
   </footer>
+  {/if}
 
   {#if updateModalOpen && autoUpdate?.update_available}
     {@const update = autoUpdate}
@@ -742,7 +975,13 @@
         <div class="space-y-2.5 text-sm">
           <div class="flex justify-between items-center"><span class="text-ink-400">Command palette</span><kbd class="kbd">{mod}K</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">New conversation</span><kbd class="kbd">{mod}N</kbd></div>
-          <div class="flex justify-between items-center"><span class="text-ink-400">Switch screens ({SCREEN_REGISTRY.map((s) => `${s.key}: ${s.label}`).join(", ")})</span><kbd class="kbd">{mod}1 – {mod}7</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Switch screens ({SCREEN_REGISTRY.map((s) => `${s.key}: ${s.label}`).join(", ")})</span><kbd class="kbd">{mod}1 – {mod}8</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Sidebar activity view</span><kbd class="kbd">{mod}Alt+U</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Reopen the last closed tab</span><kbd class="kbd">{mod}Shift+T</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Go back / forward</span><span class="flex gap-1"><kbd class="kbd">{mod}[</kbd><kbd class="kbd">{mod}]</kbd></span></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Open in-app browser</span><kbd class="kbd">{mod}Alt+B</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Close the active tab</span><kbd class="kbd">{mod}W</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Open a link in the in-app browser</span><kbd class="kbd">Alt+Click</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Settings</span><kbd class="kbd">{mod},</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Show or hide the sidebar</span><kbd class="kbd">{mod}B</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Search this chat (in Chat)</span><kbd class="kbd">{mod}F</kbd></div>

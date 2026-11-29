@@ -6,6 +6,8 @@
 import { api, errorMessage } from "./api/client";
 import type { ChatThread } from "./api/bindings";
 import { capTabs } from "./tabCap";
+import { rememberClosedView } from "./closedViews";
+import { isPopout } from "./popout";
 
 /** One open chat. `id` is null until the chat's first answer is saved. */
 export type ChatTab = {
@@ -57,6 +59,9 @@ export const chats = $state({
 const TABS_KEY = "localaide-chat-tabs";
 
 const persistTabs = (): void => {
+  // A pop-out window shares localStorage with the main window; its tabs
+  // must never overwrite the main window's saved tab strip.
+  if (isPopout()) return;
   try {
     localStorage.setItem(
       TABS_KEY,
@@ -73,8 +78,10 @@ const persistTabs = (): void => {
   }
 };
 
-/** Reopens the tabs of the last session, if any survived. */
+/** Reopens the tabs of the last session, if any survived. Pop-out windows
+    never restore the main window's tabs; they open their one chat. */
 export function restoreTabs(): boolean {
+  if (isPopout()) return false;
   try {
     const saved = JSON.parse(localStorage.getItem(TABS_KEY) ?? "{}") as {
       tabs?: { key?: string; id: string | null; title?: string; folder: string | null; lastUsed?: number }[];
@@ -105,7 +112,7 @@ export function restoreTabs(): boolean {
 
 /** One empty tab so the chat area is never bare. */
 export function seedTab(folder: string | null = null): void {
-  if (chats.tabs.length > 0) return;
+  if (isPopout() || chats.tabs.length > 0) return;
   const tab = emptyTab(folder);
   chats.tabs = [tab];
   chats.activeTabKey = tab.key;
@@ -178,8 +185,12 @@ export function openChat(thread: ChatThread): void {
     lastUsed: stamp(),
   };
   // Cap while opening, not just on restore: a ninth tab evicts the oldest
-  // inactive one and keeps this newly focused tab.
-  chats.tabs = capTabs(chats.tabs, tab.key, tab).tabs;
+  // inactive one and keeps this newly focused tab. An evicted tab is a
+  // closed tab: it goes on the closed-view stack, so Mod+Shift+T can
+  // bring it back.
+  const capped = capTabs(chats.tabs, tab.key, tab);
+  for (const key of capped.dropped) rememberDroppedTab(key);
+  chats.tabs = capped.tabs;
   chats.activeTabKey = tab.key;
   if (thread.folder) rememberFolder(thread.folder);
   syncActive();
@@ -190,7 +201,9 @@ export function openChat(thread: ChatThread): void {
 export function newChat(folder: string | null = null): void {
   if (folder) rememberFolder(folder);
   const tab = emptyTab(folder);
-  chats.tabs = capTabs(chats.tabs, tab.key, tab).tabs;
+  const capped = capTabs(chats.tabs, tab.key, tab);
+  for (const key of capped.dropped) rememberDroppedTab(key);
+  chats.tabs = capped.tabs;
   chats.activeTabKey = tab.key;
   syncActive();
   persistTabs();
@@ -219,10 +232,22 @@ export function tabBusyChanged(key: string, busy: boolean): void {
   syncActive();
 }
 
-/** Close a tab. The chat itself stays saved; closing is not deleting. */
+/** Remembers a tab that just closed (or was evicted by the tab cap) on the
+    closed-view stack, so Mod+Shift+T can reopen it. Only saved chats
+    qualify: an unsaved empty tab would reopen as a blank tab. */
+function rememberDroppedTab(key: string): void {
+  const tab = chats.tabs.find((t) => t.key === key);
+  if (tab?.id) {
+    rememberClosedView({ kind: "chat", threadId: tab.id, title: tab.title, folder: tab.folder });
+  }
+}
+
+/** Close a tab. The chat itself stays saved; closing is not deleting, and
+    the tab waits on the closed-view stack for Mod+Shift+T. */
 export function closeTab(key: string): void {
   const index = chats.tabs.findIndex((t) => t.key === key);
   if (index < 0) return;
+  rememberDroppedTab(key);
   chats.tabs = chats.tabs.filter((t) => t.key !== key);
   if (chats.activeTabKey === key) {
     const next = chats.tabs[Math.min(index, chats.tabs.length - 1)];

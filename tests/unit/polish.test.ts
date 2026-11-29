@@ -89,6 +89,7 @@ const LEGACY_NAMES: string[] = [
   "hand", "shield-check", "users", "list-check", "undo", "help", "chart", "folder-open",
   "wand", "compare", "calendar", "puzzle", "route", "shield_check", "keychain",
   "stethoscope", "panel", "history", "merge", "chevron-up", "square_pen",
+  "arrow-left", "arrow-right", "bell",
 ];
 
 test("icon registry keeps every legacy IconName, exactly once", () => {

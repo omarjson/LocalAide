@@ -1598,8 +1598,23 @@ function contextRefsResolve(reference, roots, maxBytes) {
 
 // ---- Registration ---------------------------------------------------------
 
-export function registerCommands(ipc) {
-  ipc.handle("localaide:invoke", async (_event, { cmd, args }) => {
+/** Collects every streaming channel id hidden in an invoke's args, so the
+    main process can route frames back to the window that created them. */
+const collectChannelIds = (value, out = []) => {
+  if (!value || typeof value !== "object") return out;
+  if (typeof value.__channelId === "number") {
+    out.push(value.__channelId);
+    return out;
+  }
+  for (const child of Object.values(value)) collectChannelIds(child, out);
+  return out;
+};
+
+export function registerCommands(ipc, onChannel) {
+  ipc.handle("localaide:invoke", async (event, { cmd, args }) => {
+    if (onChannel) {
+      for (const id of collectChannelIds(args)) onChannel(event.sender, id);
+    }
     const handler = commands[cmd];
     if (!handler) {
       log("warn", "unhandled command", cmd);

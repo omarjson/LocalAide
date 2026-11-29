@@ -1,8 +1,14 @@
-// Electron main process: one window, one preload bridge, one command table.
-// The renderer is the existing Svelte app, unchanged, talking through a
-// Tauri-compatible shim so not one component had to be rewritten.
+// Electron main process: one main window, one preload bridge, one command
+// table. The renderer is the existing Svelte app, unchanged, talking through
+// a Tauri-compatible shim so not one component had to be rewritten.
+//
+// Windows: a single main window (a second instance focuses it), plus
+// pop-out windows for chat tabs. Streamed frames are routed to the window
+// that owns the channel: every window's preload seeds its channel ids from
+// a per-window base (`--localaide-channel-base`), so ids never collide
+// across windows and a pop-out chat streams like a main-window one.
 
-import { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme, Menu, protocol, session, net } from "electron";
+import { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme, Menu, protocol, session, net, screen } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +17,8 @@ import { bus } from "./core/channels.mjs";
 import { log } from "./core/log.mjs";
 import { ensureAppDir } from "./core/config.mjs";
 import { openDb, closeDb } from "./core/db.mjs";
+import { loadWindowState, saveWindowState } from "./core/windowState.mjs";
+import { createSplash } from "./core/splash.mjs";
 import { shutdownEngine } from "./services/engine.mjs";
 import { shutdownMcp } from "./services/mcp.mjs";
 import { shutdownEmbeddingEngine } from "./services/embedding.mjs";
@@ -56,11 +64,83 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 let mainWindow = null;
+/** Every live window (main + pop-outs), for app-event broadcast. */
+const windows = new Set();
+/** Streaming channel id -> the window that created it. Channel ids are
+    globally unique: each window's preload seeds its counter from a
+    per-window base, so a pop-out can never steal the main window's frames. */
+const channelOwners = new Map();
+/** Next per-window channel base; the main window uses 0. */
+let nextChannelBase = 0;
 
-const createWindow = () => {
-  mainWindow = new BrowserWindow({
-    width: 1024,
-    height: 720,
+const sendTo = (contents, channel, payload) => {
+  if (contents && !contents.isDestroyed()) contents.send(channel, payload);
+};
+
+// Frames go to the window that owns the channel (falling back to the main
+// window when the owner is gone); app events go to every window. Registered
+// once, at module load, so re-creating the main window never double-sends.
+bus.on("frame", (frame) => {
+  const owner = channelOwners.get(frame.channelId);
+  if (owner && !owner.isDestroyed()) {
+    sendTo(owner, "localaide:frame", frame);
+  } else if (mainWindow && !mainWindow.isDestroyed()) {
+    sendTo(mainWindow.webContents, "localaide:frame", frame);
+  }
+});
+bus.on("app-event", (event) => {
+  for (const win of [...windows]) sendTo(win.webContents, "localaide:event", event);
+});
+
+// A guest page inside the in-app browser may only navigate the web; any
+// other scheme (file:, app links, javascript:) is refused.
+app.on("web-contents-created", (_event, contents) => {
+  if (contents.getType() !== "webview") return;
+  contents.on("will-navigate", (event, url) => {
+    if (!/^https?:/.test(url)) event.preventDefault();
+  });
+});
+
+/** The shared webPreferences for an app window: the preload bridge, no
+    Node in the page, and `webviewTag` for the in-app browser surface. */
+const baseWebPreferences = (channelBase) => ({
+  preload: path.join(here, "preload.cjs"),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: false,
+  spellcheck: true,
+  webSecurity: true,
+  webviewTag: true,
+  additionalArguments: [`--localaide-channel-base=${channelBase}`],
+});
+
+/** Window events every app window gets: maximize state for the title bar,
+    and the in-app browser's webview guard. */
+const wireWindow = (win) => {
+  windows.add(win);
+  win.on("maximize", () => sendTo(win.webContents, "localaide:window", { maximized: true }));
+  win.on("unmaximize", () => sendTo(win.webContents, "localaide:window", { maximized: false }));
+  win.on("closed", () => windows.delete(win));
+  // The browser surface's guests run sandboxed, with no Node, in the
+  // browser partition, and may only load http(s).
+  win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    if (!/^https?:/.test(params.src)) {
+      event.preventDefault();
+      return;
+    }
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.partition = "persist:localaide-browser";
+  });
+};
+
+const createWindow = (splash = null) => {
+  const saved = loadWindowState(screen.getAllDisplays().map((d) => d.bounds));
+  const bounds = saved?.bounds ?? { width: 1024, height: 720 };
+  const options = {
+    width: bounds.width,
+    height: bounds.height,
     minWidth: 800,
     minHeight: 560,
     show: false,
@@ -70,17 +150,23 @@ const createWindow = () => {
     frame: false,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
     trafficLightPosition: { x: 14, y: 14 },
-    webPreferences: {
-      preload: path.join(here, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: true,
-      webSecurity: true,
-    },
-  });
+    webPreferences: baseWebPreferences(0),
+  };
+  if (Number.isFinite(bounds.x)) options.x = bounds.x;
+  if (Number.isFinite(bounds.y)) options.y = bounds.y;
+  mainWindow = new BrowserWindow(options);
+  wireWindow(mainWindow);
 
-  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.once("ready-to-show", () => {
+    if (splash && !splash.isDestroyed()) splash.close();
+    mainWindow.show();
+    if (saved?.maximized) mainWindow.maximize();
+  });
+  // A failed load still drops the splash, so the error page is visible
+  // instead of a spinner that never ends.
+  mainWindow.webContents.once("did-fail-load", () => {
+    if (splash && !splash.isDestroyed()) splash.close();
+  });
 
   if (devUrl) {
     mainWindow.loadURL(devUrl);
@@ -94,19 +180,144 @@ const createWindow = () => {
     return { action: "deny" };
   });
 
-  const send = (channel, payload) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  // Bounds persistence: save the normal (unmaximized) bounds on move and
+  // resize, debounced; the maximized flag rides along so a maximized
+  // window reopens maximized instead of reopening at full-screen size.
+  let lastNormalBounds = saved?.bounds ?? null;
+  let saveTimer = null;
+  const saveBoundsSoon = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isFullScreen()) return;
+      lastNormalBounds = mainWindow.getBounds();
+      saveWindowState({ bounds: lastNormalBounds, maximized: false });
+    }, 400);
   };
-  bus.on("frame", (frame) => send("localaide:frame", frame));
-  bus.on("app-event", (event) => send("localaide:event", event));
-
-  // Window state drives the maximize/restore button in the title bar.
-  mainWindow.on("maximize", () => send("localaide:window", { maximized: true }));
-  mainWindow.on("unmaximize", () => send("localaide:window", { maximized: false }));
+  mainWindow.on("resize", saveBoundsSoon);
+  mainWindow.on("move", saveBoundsSoon);
+  mainWindow.on("maximize", () => saveWindowState({ bounds: lastNormalBounds ?? mainWindow.getBounds(), maximized: true }));
+  mainWindow.on("unmaximize", () => {
+    if (!mainWindow.isDestroyed()) saveWindowState({ bounds: mainWindow.getBounds(), maximized: false });
+  });
+  mainWindow.on("close", () => {
+    if (mainWindow.isMaximized()) {
+      saveWindowState({ bounds: lastNormalBounds ?? mainWindow.getBounds(), maximized: true });
+    } else {
+      saveWindowState({ bounds: mainWindow.getBounds(), maximized: false });
+    }
+  });
 
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+};
+
+/** A chat tab in its own window: the same app, booted with
+    `?popout=<threadId>`, showing that one chat and nothing else. */
+const createPopoutWindow = (threadId) => {
+  const channelBase = (nextChannelBase += 1_000_000);
+  const pop = new BrowserWindow({
+    width: 900,
+    height: 640,
+    minWidth: 640,
+    minHeight: 420,
+    show: false,
+    title: "LocalAide",
+    backgroundColor: "#141414",
+    frame: false,
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
+    trafficLightPosition: { x: 14, y: 14 },
+    webPreferences: baseWebPreferences(channelBase),
+  });
+  wireWindow(pop);
+
+  pop.once("ready-to-show", () => pop.show());
+
+  if (devUrl) {
+    const sep = devUrl.includes("?") ? "&" : "?";
+    pop.loadURL(`${devUrl}${sep}popout=${encodeURIComponent(threadId)}`);
+  } else {
+    pop.loadFile(path.join(here, "..", "dist", "index.html"), { query: { popout: threadId } });
+  }
+
+  // Links in a pop-out open in the user's browser, like in the main window.
+  pop.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+};
+
+/** The native application menu. Its actions reach the renderer as
+    `localaide:menu-action`, where the same `when` gate and dispatcher as
+    the keyboard apply — so a menu accelerator never fires a shortcut its
+    context forbids. The focused window gets the action (a pop-out included). */
+const buildAppMenu = () => {
+  const sendMenuAction = (action) => {
+    const target = BrowserWindow.getFocusedWindow() ?? mainWindow;
+    if (target && !target.isDestroyed()) sendTo(target.webContents, "localaide:menu-action", action);
+  };
+  const template = [
+    ...(process.platform === "darwin"
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" },
+              { type: "separator" },
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit" },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "File",
+      submenu: [
+        { label: "New Chat", accelerator: "CmdOrCtrl+N", click: () => sendMenuAction("chat.new") },
+        { label: "Reopen Closed Tab", accelerator: "CmdOrCtrl+Shift+T", click: () => sendMenuAction("view.reopenClosed") },
+        { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => sendMenuAction("tab.closeActive") },
+        { type: "separator" },
+        ...(process.platform === "darwin" ? [] : [{ role: "quit" }]),
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => sendMenuAction("sidebar.toggle") },
+        { label: "Activity View", accelerator: "CmdOrCtrl+Alt+U", click: () => sendMenuAction("sidebar.toggleActivity") },
+        { type: "separator" },
+        { label: "Back", accelerator: "CmdOrCtrl+[", click: () => sendMenuAction("navigation.back") },
+        { label: "Forward", accelerator: "CmdOrCtrl+]", click: () => sendMenuAction("navigation.forward") },
+        { type: "separator" },
+        { label: "Command Palette", accelerator: "CmdOrCtrl+K", click: () => sendMenuAction("commandPalette.toggle") },
+        { label: "Open In-App Browser", accelerator: "CmdOrCtrl+Alt+B", click: () => sendMenuAction("browser.open") },
+        { type: "separator" },
+        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => sendMenuAction("zoom.in") },
+        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => sendMenuAction("zoom.out") },
+        { label: "Reset Zoom", accelerator: "CmdOrCtrl+0", click: () => sendMenuAction("zoom.reset") },
+      ],
+    },
+    {
+      label: "Window",
+      submenu: [
+        { label: "Minimize", accelerator: "CmdOrCtrl+M", click: () => sendMenuAction("window.minimize") },
+        ...(process.platform === "darwin" ? [{ role: "zoom" }, { role: "front" }] : [{ label: "Close", accelerator: "CmdOrCtrl+Shift+W", role: "close" }]),
+      ],
+    },
+    {
+      label: "Help",
+      submenu: [
+        { label: "Keyboard Shortcuts", click: () => sendMenuAction("help.shortcuts") },
+        { label: "LocalAide on GitHub", click: () => shell.openExternal("https://github.com/omarjson/LocalAide") },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
 
 app.on("second-instance", () => {
@@ -120,7 +331,7 @@ app.whenReady().then(() => {
   ensureAppDir();
   openDb();
   log("info", "LocalAide started", `electron ${process.versions.electron}`);
-  registerCommands(ipcMain);
+  registerCommands(ipcMain, (sender, channelId) => channelOwners.set(channelId, sender));
 
   // convertFileSrc targets: localaide-file://<encoded absolute path>.
   protocol.handle("localaide-file", (request) => {
@@ -155,11 +366,16 @@ app.whenReady().then(() => {
     return BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false;
   });
   ipcMain.handle("localaide:app-version", () => app.getVersion());
+  ipcMain.handle("localaide:window-popout", (_event, threadId) => {
+    if (typeof threadId !== "string" || !threadId.trim()) return;
+    createPopoutWindow(threadId.trim());
+  });
 
-  // No default menu: the app has its own chrome and its own keybindings.
-  Menu.setApplicationMenu(null);
+  buildAppMenu();
   nativeTheme.themeSource = "dark";
-  createWindow();
+  // The splash covers the boot; the main window closes it when ready.
+  const splash = createSplash();
+  createWindow(splash);
   applyUiScale();
 
   app.on("activate", () => {
@@ -179,4 +395,3 @@ app.on("before-quit", () => {
   shutdownRerankEngine();
   closeDb();
 });
-

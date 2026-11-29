@@ -28,6 +28,8 @@ type Bridge = {
     close: () => Promise<void>;
     isMaximized: () => Promise<boolean>;
     onMaximized: (cb: (maximized: boolean) => void) => () => void;
+    /** Opens a chat tab in its own window (pop-out). Absent in the preview. */
+    popoutChat?: (threadId: string) => Promise<void>;
   };
   pathForFile: (file: File) => string;
 };
@@ -167,6 +169,12 @@ export function getCurrentWindow() {
     },
     onCloseRequested: async () => () => undefined,
   };
+}
+
+/** Opens a chat in its own window. In the browser preview (no backend)
+    this is a no-op: there is no second window to open. */
+export function popoutChat(threadId: string): void {
+  void bridge()?.window.popoutChat?.(threadId)?.catch(() => undefined);
 }
 
 /** Files dropped on the window, as paths the backend can read. */

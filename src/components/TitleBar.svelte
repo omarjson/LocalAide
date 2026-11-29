@@ -21,6 +21,7 @@
   import Icon from "./Icon.svelte";
   import LogoMark from "./LogoMark.svelte";
   import { platform } from "../lib/platform";
+  import { isPopout } from "../lib/popout";
   import type { ChatTab } from "../lib/chats.svelte";
 
   interface Props {
@@ -31,6 +32,8 @@
     onFocus?: (key: string) => void;
     onClose?: (key: string) => void;
     onNew?: () => void;
+    /** Opens the tab's chat in its own window (pop-out). */
+    onPopout?: (key: string) => void;
   }
   let {
     tabs = [],
@@ -39,6 +42,7 @@
     onFocus,
     onClose,
     onNew,
+    onPopout,
   }: Props = $props();
 
   const isMac = platform() === "mac";
@@ -233,6 +237,17 @@
         >
           <Icon name="close" class="h-3 w-3" />
         </button>
+        {#if !isPopout() && tab.id}
+          <button
+            type="button"
+            class="tab-close grid h-5 w-5 shrink-0 place-items-center rounded-md text-ink-500 opacity-40 transition-[opacity,color] group-hover/tab:opacity-100 hover:bg-veil/10 hover:text-ink-50 hover:opacity-100 focus-visible:opacity-100"
+            aria-label={`Open ${tab.title} in its own window`}
+            title="Pop out into its own window"
+            onclick={() => onPopout?.(tab.key)}
+          >
+            <Icon name="external" class="h-3 w-3" />
+          </button>
+        {/if}
       </div>
     {/each}
     <button
