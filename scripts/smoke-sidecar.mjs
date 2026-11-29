@@ -7,7 +7,7 @@
 // Run: `node scripts/smoke-sidecar.mjs` (also wired into `pnpm run smoke`).
 
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,6 +117,83 @@ try {
   // Desktop-only command: the Electron stub answers NOT_IMPLEMENTED honestly.
   const folder = await invoke("pick_folder");
   check("pick_folder -> NOT_IMPLEMENTED via the electron stub", folder.ok === false && folder.error?.code === "NOT_IMPLEMENTED", JSON.stringify(folder));
+
+  // Slice 3 data-only commands: the Tauri shell owns the dialogs/OS calls,
+  // the sidecar only computes the data. Export needs a saved thread first.
+  const saved = await invoke("chat_thread_save", {
+    threadId: "smoke-thread",
+    title: "Smoke chat",
+    messages: [{ role: "user", content: "hello" }],
+  });
+  check("chat_thread_save ok", saved.ok === true, JSON.stringify(saved));
+  const exported = await invoke("chat_thread_export_data", { req: { thread_id: "smoke-thread", format: "md" } });
+  check(
+    "chat_thread_export_data returns filename + markdown",
+    exported.ok === true && exported.result?.filename === "Smoke_chat.md" && exported.result?.content?.includes("# Smoke chat"),
+    JSON.stringify(exported),
+  );
+  const exportedJson = await invoke("chat_thread_export_data", { req: { thread_id: "smoke-thread", format: "json" } });
+  check(
+    "chat_thread_export_data json format",
+    exportedJson.ok === true && exportedJson.result?.filename === "Smoke_chat.json" && JSON.parse(exportedJson.result.content).title === "Smoke chat",
+    JSON.stringify(exportedJson)?.slice(0, 200),
+  );
+
+  // files_resolve: the sidecar validates the chat file path for the shell.
+  const libDir = path.join(home, "lib");
+  await mkdir(libDir, { recursive: true });
+  await writeFile(path.join(libDir, "note.md"), "# note\n");
+  const resolved = await invoke("files_resolve", { folder: libDir, path: "note.md" });
+  check(
+    "files_resolve returns the real path",
+    resolved.ok === true && resolved.result === path.join(libDir, "note.md"),
+    JSON.stringify(resolved),
+  );
+  const escaped = await invoke("files_resolve", { folder: libDir, path: "../secret.md" });
+  check("files_resolve refuses a path outside the folder", escaped.ok === false && escaped.error?.code === "INVALID_INPUT", JSON.stringify(escaped));
+  const editor = await invoke("files_editor", { appId: "definitely-not-an-editor" });
+  check("files_editor returns null for an unknown app", editor.ok === true && editor.result === null, JSON.stringify(editor));
+
+  // Streaming end-to-end (sidecar side): a real streaming command's frames
+  // arrive over /events with the channel id the invoke carried. The shell
+  // forwards them as `localaide:frame` events and the frontend shim routes
+  // them to the owning Channel (see tests/unit/tauri-channels.test.ts).
+  const CH = 424242;
+  const streamFrames = [];
+  const streamRes = await fetch(`${base}/events`);
+  const streamReader = streamRes.body.getReader();
+  const streamDecoder = new TextDecoder();
+  let streamBuf = "";
+  let streamDone = false;
+  const streamPump = (async () => {
+    while (!streamDone) {
+      const { done, value } = await streamReader.read();
+      if (done) break;
+      streamBuf += streamDecoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = streamBuf.indexOf("\n\n")) >= 0) {
+        const chunk = streamBuf.slice(0, idx);
+        streamBuf = streamBuf.slice(idx + 2);
+        for (const line of chunk.split("\n")) {
+          if (line.startsWith("data:")) {
+            try { streamFrames.push(JSON.parse(line.slice(5).trim())); } catch {}
+          }
+        }
+      }
+    }
+  })();
+  const selftest = await invoke("selftest_run", { channel: { __channelId: CH } });
+  // The command resolves after its last frame; give the stream a beat to flush.
+  await new Promise((r) => setTimeout(r, 500));
+  streamDone = true;
+  streamReader.cancel();
+  await streamPump.catch(() => {});
+  const mine = streamFrames.filter((f) => f.type === "frame" && f.channelId === CH);
+  check(
+    "selftest_run streams its 4 steps over /events with the channel id",
+    selftest.ok === true && mine.length === 4 && mine.map((f) => f.message?.step).join(",") === "model,engine,load,reply",
+    `result ok=${selftest.ok} frames=${JSON.stringify(mine.map((f) => f.message?.step))}`,
+  );
 
   // Malformed body: HTTP 400 with the same error envelope.
   const badBody = await fetch(`${base}/invoke`, { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" });

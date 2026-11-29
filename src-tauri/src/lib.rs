@@ -15,8 +15,10 @@
 //! `GET /events` SSE stream: a background thread reconnects to it and
 //! re-emits what it reads as Tauri events (`localaide:frame` for channel
 //! frames, the event's own name for app events such as `engine-download`).
-//! Slice 3 owns routing channel frames to the frontend Channel callbacks;
-//! this slice only guarantees the stream is connected and forwarded raw.
+//! The frontend shim (`src/lib/platform/tauri.ts`) subscribes to
+//! `localaide:frame` and routes each frame to the Channel that owns its
+//! `channelId`; channel ids are unique per window (a random per-page-load
+//! base), so a pop-out chat can never steal the main window's frames.
 //!
 //! The frontend already speaks Tauri: `src/lib/api/client.ts` invokes
 //! through `@tauri-apps/api/core`, which Vite aliases to the shim in
@@ -46,6 +48,10 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 mod proxy {
     include!(concat!(env!("OUT_DIR"), "/proxy_commands.rs"));
 }
+
+/// Native host calls (slice 3): the desktop commands the sidecar cannot
+/// answer, plus pop-out windows and the boot splash. See `src/native.rs`.
+mod native;
 
 // ---------------------------------------------------------------------------
 // Errors: the AppError shape the frontend reads (code + message + detail).
@@ -228,7 +234,7 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir())
 }
 
-fn app_dir() -> PathBuf {
+pub(crate) fn app_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("LOCALAIDE_HOME") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
@@ -953,10 +959,23 @@ pub fn run() {
     let context = tauri::generate_context!();
     let app = tauri::Builder::default()
         .manage(SidecarState::new())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("mockup", |_ctx, request| serve_mockup(&request))
         .on_menu_event(handle_menu_event)
         .invoke_handler(proxy::proxy_invoke_handler())
         .setup(|app| {
+            // The splash covers the boot; the main window closes it once
+            // the app has mounted (see `splash_close`), with a 30s
+            // fallback here so a failed load cannot leave it up forever.
+            native::create_splash_window(app.handle());
+            let splash_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(30));
+                if !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    native::close_splash_window(&splash_handle);
+                }
+            });
             spawn_sidecar(app.handle())?;
             let base = app
                 .state::<SidecarState>()
@@ -971,9 +990,19 @@ pub fn run() {
         .unwrap_or_else(|e| fatal_startup_error(&format!("LocalAide could not start: {e}")));
 
     app.run(|handle, event| {
-        if let RunEvent::Exit = event {
+        if matches!(event, RunEvent::Ready) {
+            // The main window exists by now; start it at the saved
+            // interface scale (the headless sidecar cannot zoom windows).
+            native::apply_zoom(handle, native::saved_scale());
+        }
+        if matches!(event, RunEvent::Exit) {
             SHUTTING_DOWN.store(true, Ordering::Relaxed);
             handle.state::<SidecarState>().stop_child();
+        }
+        // macOS dock-click reopen with no visible main window.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = &event {
+            native::reopen_main_window(handle);
         }
     });
 }

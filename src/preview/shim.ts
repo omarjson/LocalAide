@@ -8,6 +8,8 @@
  * styled before its data exists.
  */
 
+import { deliverFrame } from "../lib/platform/tauri";
+
 type Handler = (args: Record<string, unknown>) => unknown;
 
 // The engine build picked in Settings stays picked for the preview session,
@@ -270,12 +272,13 @@ let pendingDecision: ((decision: string) => void) | null = null;
 /** Fake preset download: progress over about four seconds, then done. */
 function streamPresetDownload(channel: { id: number } | undefined, id: string): Promise<void> {
   return new Promise((resolve) => {
-    const cb = channel ? callbacks.get(channel.id) : undefined;
     let pct = 0;
     let index = 0;
     const step = () => {
       pct = Math.min(100, pct + 4 + Math.random() * 6);
-      cb?.({ index: index++, message: { model_id: `${id}-model`, percent: pct, status: pct >= 100 ? "done" : "downloading", downloaded: pct, total: 100 } });
+      // Frames go through the shim's channel routing, like the real shell's
+      // `localaide:frame` events — never straight at the callback map.
+      if (channel) deliverFrame(channel.id, { index: index++, message: { model_id: `${id}-model`, percent: pct, status: pct >= 100 ? "done" : "downloading", downloaded: pct, total: 100 } });
       if (pct >= 100) setTimeout(resolve, 900);
       else setTimeout(step, 180);
     };
@@ -665,8 +668,9 @@ const fixtures: Record<string, Handler> = {
 /** A canned streaming answer that exercises every chat event the UI renders. */
 function streamAnswer(channel: { id: number } | undefined, req: Record<string, unknown>): void {
   if (!channel) return;
-  const cb = callbacks.get(channel.id);
-  if (!cb) return;
+  // Frames go through the shim's channel routing, like the real shell's
+  // `localaide:frame` events — never straight at the callback map.
+  const cb = (frame: { index: number; message: Record<string, unknown> }) => deliverFrame(channel.id, frame);
   if (/\brun\b/i.test(String(req.message ?? ""))) {
     let n = 0;
     const send = (message: Record<string, unknown>) => cb({ index: n++, message });

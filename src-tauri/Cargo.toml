@@ -24,3 +24,8 @@ tauri = { version = "=2.12.5", features = ["protocol-asset"] }
 # rustls, not native-tls: no OpenSSL dev headers needed on any platform.
 # The shell only ever talks to the sidecar on 127.0.0.1, so no TLS is used.
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls"] }
+# Native host calls (slice 3): the dialog plugin for pick/save dialogs, the
+# opener plugin for links and files, `url` for open_link validation.
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+url = "2"

@@ -15,6 +15,10 @@ type Internals = {
   transformCallback?: (cb: Callback, once?: boolean) => number;
   unregisterCallback?: (id: number) => void;
   convertFileSrc?: (path: string, protocol?: string) => string;
+  metadata?: {
+    currentWindow?: { label?: string };
+    currentWebview?: { label?: string; windowLabel?: string };
+  };
 };
 
 type Bridge = {
@@ -72,8 +76,23 @@ export class Channel<T> {
         this.pending.set(index, message);
       }
     };
-    this.id = internals?.transformCallback ? internals.transformCallback(handler) : nextChannelId();
-    if (!internals?.transformCallback) localChannels.set(this.id, handler);
+    if (bridge()) {
+      // Electron: the preload owns routing — it hands frames to the callback
+      // id transformCallback returns, on a per-window base, so ids never
+      // collide across windows.
+      this.id = internals?.transformCallback ? internals.transformCallback(handler) : nextChannelId();
+      if (!internals?.transformCallback) localChannels.set(this.id, handler);
+      return;
+    }
+    // Real Tauri (and the browser preview): the shell broadcasts frames as
+    // `localaide:frame` events and this module routes them by id. The id
+    // comes from a random per-page-load base: the real runtime's
+    // transformCallback ids restart at the same value in every webview, so
+    // they would collide across windows and a pop-out could steal the main
+    // window's frames.
+    this.id = nextChannelId();
+    localChannels.set(this.id, handler);
+    if (internals) void ensureFrameSubscription();
   }
 
   private deliver(message: T) {
@@ -91,11 +110,36 @@ export class Channel<T> {
   }
 }
 
-let channelSeq = 0;
+let channelSeq = Math.floor(Math.random() * 1_000_000_000);
 const localChannels = new Map<number, Callback>();
 const nextChannelId = () => ++channelSeq;
 
-/** Frames the Electron bridge routed to a channel created here. */
+/** The one `localaide:frame` subscription the Tauri path needs: frames the
+    shell broadcasts arrive as Tauri events and are routed to the Channel
+    that owns their id. Started lazily on the first Channel, so the Electron
+    path never pays for it; invoke() awaits it before any command carrying
+    a channel, so no frame can arrive before the listener is registered. */
+let frameSubscription: Promise<void> | null = null;
+function ensureFrameSubscription(): Promise<void> {
+  if (!frameSubscription) {
+    frameSubscription = listen<{ type?: string; channelId?: number; message?: unknown }>(
+      "localaide:frame",
+      (event) => {
+        const payload = event.payload;
+        if (payload && typeof payload.channelId === "number") {
+          deliverFrame(payload.channelId, { message: payload.message });
+        }
+      },
+    ).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+  return frameSubscription;
+}
+
+/** Frames the Electron bridge routed to a channel created here, or the
+    `localaide:frame` subscription in the Tauri path. */
 export function deliverFrame(channelId: number, frame: Frame) {
   localChannels.get(channelId)?.(frame);
 }
@@ -104,7 +148,15 @@ export async function invoke<T>(cmd: string, args: InvokeArgs = {}): Promise<T> 
   const local = bridge();
   if (local) return (await local.invoke(cmd, args)) as T;
   const internals = globals().__TAURI_INTERNALS__;
-  if (internals) return (await internals.invoke(cmd, args)) as T;
+  if (internals) {
+    // A streaming command's first frame can only arrive after the frame
+    // subscription is registered; the sidecar starts streaming after the
+    // invoke reaches it, so awaiting here closes the race.
+    if (Object.values(args).some((value) => value instanceof Channel)) {
+      await ensureFrameSubscription();
+    }
+    return (await internals.invoke(cmd, args)) as T;
+  }
   throw { code: "NO_BACKEND", message: "LocalAide's backend is not running." };
 }
 
@@ -178,9 +230,14 @@ export function getCurrentWindow() {
   // the bridge is the only other path to them.
   const internals = globals().__TAURI_INTERNALS__;
   if (internals) {
-    const winInvoke = (cmd: string) => internals.invoke(cmd, { label: "main" });
+    // The runtime reports this webview's own label — "main", or
+    // "popout-<threadId>" in a pop-out — so the title bar drives its own
+    // window instead of the main one. (The Electron preload reports
+    // "main", which is right there because the bridge path is used.)
+    const label = internals.metadata?.currentWindow?.label ?? "main";
+    const winInvoke = (cmd: string) => internals.invoke(cmd, { label });
     return {
-      label: "main",
+      label,
       minimize: () => winInvoke("plugin:window|minimize"),
       toggleMaximize: () => winInvoke("plugin:window|toggle_maximize"),
       close: () => winInvoke("plugin:window|close"),
@@ -211,7 +268,23 @@ export function getCurrentWindow() {
 /** Opens a chat in its own window. In the browser preview (no backend)
     this is a no-op: there is no second window to open. */
 export function popoutChat(threadId: string): void {
-  void bridge()?.window.popoutChat?.(threadId)?.catch(() => undefined);
+  const local = bridge();
+  if (local?.window.popoutChat) {
+    void local.window.popoutChat(threadId)?.catch(() => undefined);
+    return;
+  }
+  // Real Tauri: the shell creates the pop-out window (`window_popout`).
+  if (globals().__TAURI_INTERNALS__) {
+    void invoke("window_popout", { threadId }).catch(() => undefined);
+  }
+}
+
+/** Closes the boot splash. Only the real Tauri shell shows one; anywhere
+    else this is a no-op. The app calls it once it has mounted. */
+export function splashClose(): void {
+  if (!bridge() && globals().__TAURI_INTERNALS__) {
+    void invoke("splash_close").catch(() => undefined);
+  }
 }
 
 /** Files dropped on the window, as paths the backend can read. */

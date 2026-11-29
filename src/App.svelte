@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { popoutChat } from "./lib/platform/tauri";
+  import { popoutChat, splashClose } from "./lib/platform/tauri";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
@@ -544,6 +544,8 @@
   };
 
   onMount(() => {
+    // The app has mounted: the boot splash (Tauri shell only) can go.
+    splashClose();
     void (async () => {
       try {
         const [theme, customThemes] = await Promise.all([

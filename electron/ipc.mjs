@@ -850,6 +850,14 @@ const commands = {
   // Threads
   chat_thread_list: guard(async () => listThreads()),
   chat_thread_load: guard(async (args) => loadThread(String(args.threadId ?? ""))),
+  // Slice 3: the export data without the dialog. The Tauri shell shows the
+  // native save dialog (chat_thread_export_save is a native command now),
+  // then writes the file itself; the sidecar only computes the export.
+  chat_thread_export_data: guard(async (args) => {
+    const req = args.req ?? {};
+    const exportData = exportThread(String(req.thread_id ?? ""), req.format);
+    return { filename: exportData.filename, content: exportData.content };
+  }),
   chat_thread_save: guard(async (args) => {
     saveThread({
       threadId: String(args.threadId ?? ""),
@@ -927,6 +935,16 @@ const commands = {
   files_reveal: guard(async (args) => assist.revealFile(args.folder, args.path)),
   files_open_with_apps: guard(async () => assist.openWithApps()),
   files_open_with: guard(async (args) => assist.openFileWith(args.folder, args.path, args.appId)),
+  // Slice 3: the data-only halves of the files_* commands. The Tauri shell
+  // owns the OS calls now (opener plugin / execFile equivalents), so these
+  // resolve/validate in Node and hand the shell a real path or app to run.
+  // files_resolve answers the path assist.chatFile validates (folder-scoped,
+  // must exist); files_editor answers one editor entry by id, or null.
+  files_resolve: guard(async (args) => assist.chatFile(args.folder, args.path)),
+  files_editor: guard(async (args) => {
+    const app = assist.editors().find((a) => a.id === String(args.appId ?? ""));
+    return app ?? null;
+  }),
 
   // Library and search
   library_status: guard(async () => library.libraryStatus()),

@@ -3,7 +3,9 @@
   "identifier": "default",
   "description": "enables the default permissions, plus the window controls the custom title bar uses",
   "windows": [
-    "main"
+    "main",
+    "popout-*",
+    "splash"
   ],
   "permissions": [
     "core:default",
@@ -15,6 +17,8 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
     "core:window:allow-internal-toggle-maximize",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "dialog:default",
+    "opener:default"
   ]
 }
