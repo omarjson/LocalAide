@@ -3,7 +3,7 @@
   "description": "A local-first desktop AI assistant",
   "author": "LocalAide <37685981+omarjson@users.noreply.github.com>",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.6",
   "type": "module",
   "main": "electron/main.mjs",
   "packageManager": "pnpm@11.25.0",
@@ -82,6 +82,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tauri-apps/cli": "2.12.6",
     "electron": "^45.5.0",
     "electron-builder": "^26.0.12",
     "svelte-check": "^4.7.8",
@@ -95,7 +96,7 @@
     "@tanstack/svelte-virtual": "^3.13.54",
     "@tauri-apps/api": "^2.12.4",
     "mermaid": "^12.3.0",
-    "svelte": "^5.57.3",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "svelte": "^5.57.3"
   }
 }

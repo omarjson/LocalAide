@@ -200,7 +200,9 @@ fn render(names: &[String]) -> String {
     out.push_str("        for name in [\"pick_folder\", \"open_link\", \"files_open\", \"chat_attach_pick\", \"ui_scale_set\"] {\n");
     out.push_str("            assert!(\n");
     out.push_str("                super::NATIVE_COMMAND_NAMES.contains(&name),\n");
-    out.push_str("                \"command `{name}` should be native (see NATIVE_COMMANDS in build.rs)\"\n");
+    out.push_str(
+        "                \"command `{name}` should be native (see NATIVE_COMMANDS in build.rs)\"\n",
+    );
     out.push_str("            );\n");
     out.push_str("        }\n");
     out.push_str("        // The data-only commands the natives call stay proxied.\n");
@@ -210,7 +212,9 @@ fn render(names: &[String]) -> String {
     out.push_str("                \"command `{name}` from electron/ipc.mjs is missing from the generated proxies\"\n");
     out.push_str("            );\n");
     out.push_str("        }\n");
-    out.push_str("        for name in [\"config_load\", \"chat_stream\", \"render_frame_put\"] {\n");
+    out.push_str(
+        "        for name in [\"config_load\", \"chat_stream\", \"render_frame_put\"] {\n",
+    );
     out.push_str("            assert!(\n");
     out.push_str("                super::PROXY_COMMAND_NAMES.contains(&name),\n");
     out.push_str("                \"command `{name}` from electron/ipc.mjs is missing from the generated proxies\"\n");

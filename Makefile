@@ -4,7 +4,7 @@
 all: check fmt lint test smoke
 
 check:
-	npm run check
+	pnpm run check
 	cd src-tauri && cargo check --all-targets
 
 fmt:
@@ -12,22 +12,25 @@ fmt:
 
 test:
 	cd src-tauri && cargo test --all-targets
-	npm run test:unit
+	pnpm run test:unit
 
 lint:
 	cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 build:
-	npm run build
+	pnpm run build
 
 smoke: build
 	node scripts/smoke-test.mjs
 
-# The app downloads its model engine (llama-server) on first use, so the
-# package needs only THIRD_PARTY_LICENSES.html:
-#   cd src-tauri && cargo about generate about.hbs > ../THIRD_PARTY_LICENSES.html
+# Local release packaging: the same steps CI runs. fetch-node-binary.mjs
+# stages this machine's Node 24 as a bundled resource (and writes
+# src-tauri/tauri.node.conf.json); the Tauri CLI then builds the
+# installers for this platform into src-tauri/target/release/bundle/.
+# On Linux this needs the WebKitGTK build dependencies (see docs/release.md).
 release: build
-	npx tauri build --config src-tauri/tauri.release.conf.json
+	node scripts/ci/fetch-node-binary.mjs
+	node node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/tauri.node.conf.json
 
 clean:
 	rm -rf dist src-tauri/target

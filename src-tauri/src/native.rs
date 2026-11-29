@@ -111,7 +111,10 @@ pub async fn pick_document(app: AppHandle) -> Result<Option<String>, AppError> {
         .dialog()
         .file()
         .set_title("Choose a document")
-        .add_filter("Documents", &["md", "txt", "pdf", "docx", "csv", "json", "html"])
+        .add_filter(
+            "Documents",
+            &["md", "txt", "pdf", "docx", "csv", "json", "html"],
+        )
         .blocking_pick_file()
         .and_then(file_path_string))
 }
@@ -159,12 +162,10 @@ fn export_save_dialog(app: &AppHandle, filename: &str) -> Option<PathBuf> {
     } else {
         dialog.add_filter("Markdown", &["md"])
     };
-    dialog
-        .blocking_save_file()
-        .and_then(|path| match path {
-            FilePath::Path(path) => Some(path),
-            FilePath::Url(url) => url.to_file_path().ok(),
-        })
+    dialog.blocking_save_file().and_then(|path| match path {
+        FilePath::Path(path) => Some(path),
+        FilePath::Url(url) => url.to_file_path().ok(),
+    })
 }
 
 #[tauri::command]
@@ -226,14 +227,11 @@ pub async fn chat_export_text_save(
 /// Opens a web link in the user's browser. The URL rules are the Electron
 /// table's: http(s) only, a hostname, no embedded credentials.
 #[tauri::command]
-pub async fn open_link(
-    app: AppHandle,
-    request: tauri::ipc::Request<'_>,
-) -> Result<(), AppError> {
+pub async fn open_link(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), AppError> {
     let args = args_of(&request);
     let raw = arg_str(&args, "url").trim().to_string();
-    let parsed = url::Url::parse(&raw)
-        .map_err(|_| invalid_input("That link is not a web address."))?;
+    let parsed =
+        url::Url::parse(&raw).map_err(|_| invalid_input("That link is not a web address."))?;
     if (parsed.scheme() != "https" && parsed.scheme() != "http")
         || parsed.host_str().is_none_or(|h| h.is_empty())
         || !parsed.username().is_empty()
@@ -250,10 +248,50 @@ pub async fn open_link(
 /// Programs and scripts are never opened with their default app — the same
 /// list as `RUNNABLE` in electron/services/assist.mjs.
 const RUNNABLE_EXTS: &[&str] = &[
-    "exe", "bat", "cmd", "com", "msi", "msix", "appx", "ps1", "psm1", "vbs", "vbe", "js", "jse",
-    "wsf", "wsh", "scr", "lnk", "url", "reg", "hta", "cpl", "pif", "sh", "bash", "zsh", "fish",
-    "command", "tool", "app", "pkg", "dmg", "jar", "py", "pyw", "pl", "rb", "appimage",
-    "desktop", "run", "bin", "workflow", "scpt", "applescript", "inf",
+    "exe",
+    "bat",
+    "cmd",
+    "com",
+    "msi",
+    "msix",
+    "appx",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "scr",
+    "lnk",
+    "url",
+    "reg",
+    "hta",
+    "cpl",
+    "pif",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "command",
+    "tool",
+    "app",
+    "pkg",
+    "dmg",
+    "jar",
+    "py",
+    "pyw",
+    "pl",
+    "rb",
+    "appimage",
+    "desktop",
+    "run",
+    "bin",
+    "workflow",
+    "scpt",
+    "applescript",
+    "inf",
 ];
 
 fn runs_when_opened(path: &str) -> bool {

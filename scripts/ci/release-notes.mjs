@@ -30,10 +30,10 @@ const notes = `${section}
 
 | Your computer | File |
 |---|---|
-| Windows 10 or 11 | \`LocalAide Setup ${version}.exe\` |
-| Windows on ARM | \`LocalAide Setup ${version} arm64.exe\` |
-| Mac with Apple Silicon (M1 or newer) | \`LocalAide-${version}-arm64.dmg\` |
-| Mac with an Intel processor | \`LocalAide-${version}.dmg\` |
+| Windows 10 or 11 | \`LocalAide_${version}_x64-setup.exe\` |
+| Windows 11 on ARM (Snapdragon and similar) | \`LocalAide_${version}_arm64-setup.exe\` |
+| Mac with Apple Silicon (M1 or newer) | \`LocalAide_${version}_aarch64.dmg\` |
+| Mac with an Intel processor | \`LocalAide_${version}_x64.dmg\` |
 | Linux | \`.AppImage\` or \`.deb\` |
 
 The first time a model loads, LocalAide downloads the llama.cpp engine built for your processor (13 to 25 MB, from github.com).

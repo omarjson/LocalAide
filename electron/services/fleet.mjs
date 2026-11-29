@@ -23,9 +23,9 @@ const nowSecs = () => Math.floor(Date.now() / 1000);
 
 function appVersion() {
   try {
-    return process.env.npm_package_version ?? "0.2.5";
+    return process.env.npm_package_version ?? "0.2.6";
   } catch {
-    return "0.2.5";
+    return "0.2.6";
   }
 }
 

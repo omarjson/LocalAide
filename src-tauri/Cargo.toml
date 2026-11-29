@@ -1,6 +1,6 @@
 [package]
 name = "localaide"
-version = "0.2.5"
+version = "0.2.6"
 description = "Local-first AI desktop assistant (Tauri shell + Node sidecar)"
 authors = ["omar"]
 license = "MIT"

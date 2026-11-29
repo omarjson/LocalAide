@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-11-29
+
+### Changed
+- **The backend is Tauri again — with Node as a sidecar.** The 0.2.5 Electron shell is replaced by a small Rust/Tauri shell (window, menu, native dialogs) that spawns the Node backend from `electron/sidecar.mjs` as a local HTTP sidecar, so every IPC command, the chat loop, voice, share, backups and the rest run unchanged. The app ships its own Node runtime inside the installer, so it works on machines without Node installed.
+- **Smaller download.** The installers are roughly a third of the Electron ones: about 50 MB per Mac DMG (a ~12 MB Tauri shell plus the ~35 MB bundled Node runtime), instead of ~178 MB.
+
+### Added
+- **CI builds and releases the Tauri app.** The workflow runs the Rust gate (formatting, Clippy, tests on Linux and Windows) and builds signed-ready Tauri bundles per platform — macOS DMGs (Apple Silicon and Intel), Windows installers (x64 and ARM64, each with its own filename), Linux AppImage and .deb — published as a draft release with checksums and an SBOM.
+
 ## [0.2.5] - 2026-11-28
 
 ### Added

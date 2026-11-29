@@ -74,9 +74,9 @@ jobs:
       - name: Unit Tests
         run: pnpm run test:unit
 
-  # Minimal Rust gate for the Tauri shell (slice 2): cargo check only.
-  # Slice 4 expands this into full per-platform build jobs. The frontend
-  # build runs first because tauri's codegen embeds dist/ at compile time.
+  # The Rust gate for the Tauri shell (v0.2.4 recipe): formatting, Clippy
+  # with warnings denied, and cargo test, on Linux. The frontend build runs
+  # first because tauri's codegen embeds dist/ at compile time.
   rust-check:
     name: Rust check (Tauri shell)
     runs-on: ubuntu-latest
@@ -102,6 +102,7 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy, rustfmt
 
       - name: Install Linux Build & WebKitGTK Dependencies
         run: |
@@ -116,8 +117,78 @@ jobs:
           workspaces: src-tauri -> target
           cache-on-failure: true
 
-      - name: Cargo check (Tauri shell)
-        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+      # The Rust steps run even when an earlier step failed, so one run
+      # reports formatting, lint and test problems together.
+      - name: Rust Formatting Check
+        if: ${{ !cancelled() }}
+        run: |
+          if ! cargo fmt --check --manifest-path src-tauri/Cargo.toml 2> fmt_err.txt; then
+            cargo fmt --manifest-path src-tauri/Cargo.toml 2> fmt_out_err.txt || true
+            git diff -- src-tauri > fmt.diff
+            {
+              echo '### rustfmt stderr'
+              echo '```'
+              head -c 1500 fmt_err.txt
+              echo '```'
+              echo '### git diff'
+              echo '```diff'
+              head -c 6000 fmt.diff
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      # cargo-annotate.mjs turns failures into annotations, which the
+      # check-run API serves without log access.
+      - name: Rust Clippy
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/cargo-annotate.mjs clippy -- cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --message-format=json -- -D warnings
+
+      - name: Rust Tests
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/cargo-annotate.mjs test -- cargo test --manifest-path src-tauri/Cargo.toml --all-targets --no-fail-fast
+
+  # The app ships for Windows first, and Windows-only code (job objects,
+  # message boxes, console flags) does not compile on the Linux gate.
+  windows-check:
+    name: Rust on Windows (Clippy, Test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        run: corepack enable pnpm
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install npm dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend Build
+        run: pnpm run build
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+
+      - name: Rust Clippy
+        run: node scripts/ci/cargo-annotate.mjs clippy -- cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --message-format=json -- -D warnings
+
+      - name: Rust Tests
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/cargo-annotate.mjs test -- cargo test --manifest-path src-tauri/Cargo.toml --all-targets --no-fail-fast
 
   # Every catalog pin (sha256 + size) is checked against the Hugging Face
   # API. No model downloads: only repo tree metadata. This is the permanent
@@ -155,16 +226,17 @@ jobs:
 
   # Platform builds only run for release tags, manual dispatch, or pushes
   # whose commit message contains [build-all]. Routine pushes verify with the
-  # checks above. electron-builder packages the dist/ build plus electron/.
+  # checks above. Tauri packages dist/ plus the electron/ sidecar tree and
+  # a bundled Node runtime (scripts/ci/fetch-node-binary.mjs) into the app.
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
-    needs: [quality-gate, version-gate]
+    name: Build macOS (${{ matrix.target }})
+    needs: [quality-gate, version-gate, rust-check]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-all]')
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64]
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -183,6 +255,19 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+
       # Signing and notarization turn on when the repository has these
       # secrets. Without them the build is unsigned. See docs/release.md.
       - name: Use the Apple signing secrets when they exist
@@ -197,42 +282,71 @@ jobs:
             echo "::warning::No Apple certificate is set, so this macOS build is not signed."
           fi
 
-      # electron-builder takes --x64/--arm64 flags (there is no --arch). The
-      # failure tail is emitted as ::error annotations because job logs need
-      # admin access while annotations are readable through the API.
-      - name: Package (electron-builder)
+      # The sidecar needs a Node runtime inside the app: fetch the
+      # standalone Node 24 binary for this runner and stage it as a
+      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      - name: Fetch the bundled Node runtime
+        run: node scripts/ci/fetch-node-binary.mjs
+
+      # A failed build emits its log tail as ::error annotations because
+      # job logs need admin access while annotations are readable
+      # through the API.
+      - name: Build Tauri Package
         shell: bash
         run: |
           set +e
-          node node_modules/electron-builder/cli.js --mac --${{ matrix.arch }} --publish never > packaging.log 2>&1
+          node node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} --config src-tauri/tauri.node.conf.json > tauri-build.log 2>&1
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            { grep -aE "⨯|[Ee]rror" packaging.log | tail -6; tail -c 1500 packaging.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
+            { grep -aE "[Ee]rror" tauri-build.log | tail -6; tail -c 1500 tauri-build.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
               enc=$(printf '%s' "$line" | sed 's/%/%25/g')
-              echo "::error title=electron-builder::$enc"
+              echo "::error title=tauri-build::$enc"
             done
+            exit 1
+          fi
+
+      # The bundle is only shippable when the sidecar can actually start:
+      # the Node binary and the electron/ tree must be inside the .app,
+      # not just in the source tree. The DMG must be big enough to hold
+      # them (a missing Node would make it ~12 MB, not ~50 MB).
+      - name: Verify the bundle carries Node and the sidecar
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/LocalAide.app"
+          res="$app/Contents/Resources"
+          for f in node electron/sidecar.mjs LICENSE; do
+            test -f "$res/$f" || { echo "::error title=bundle::Missing in the .app bundle: $f"; exit 1; }
+          done
+          dmg=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          size=$(stat -f%z "$dmg")
+          echo "DMG: $dmg ($(awk -v s="$size" 'BEGIN {printf "%.1f MB", s/1048576}'))"
+          echo "App bundle: $(du -sh "$app" | cut -f1)"
+          if [ "$size" -lt 25000000 ]; then
+            echo "::error title=bundle::DMG is only $size bytes — the bundled Node runtime is probably missing."
             exit 1
           fi
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-${{ matrix.arch }}
-          path: release/*.dmg
+          name: macos-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/
 
   build-windows:
-    name: Build Windows (${{ matrix.arch }})
-    needs: [quality-gate, version-gate]
+    name: Build Windows (${{ matrix.target }})
+    needs: [quality-gate, version-gate, windows-check]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-all]')
+    # ARM64 builds natively on GitHub's Windows on ARM runner.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x64
+          - target: x86_64-pc-windows-msvc
             os: windows-latest
-          - arch: arm64
+          - target: aarch64-pc-windows-msvc
             os: windows-11-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,41 +366,89 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
-      # Code signing turns on when the CSC_LINK secret exists (a certificate
-      # bundle, or Azure Trusted Signing via the azure-signing option).
-      # Without it the build is unsigned. See docs/release.md. As on macOS
-      # and Linux, a failed package emits its log tail as ::error annotations.
-      - name: Package (electron-builder)
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+
+      # Code signing turns on when the CSC_LINK secret exists. Without it
+      # the build is unsigned. See docs/release.md.
+      - name: Use the Windows signing secrets when they exist
         shell: bash
         env:
           CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE }}
           CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
+          if [ -z "$CSC_LINK" ]; then
+            echo "::warning::No Windows certificate is set, so this Windows build is not signed."
+          fi
+
+      # The sidecar needs a Node runtime inside the app: fetch the
+      # standalone Node 24 binary for this runner and stage it as a
+      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      - name: Fetch the bundled Node runtime
+        run: node scripts/ci/fetch-node-binary.mjs
+
+      # As on macOS, a failed build emits its log tail as ::error
+      # annotations.
+      - name: Build Tauri Package
+        shell: bash
+        run: |
           set +e
-          node node_modules/electron-builder/cli.js --win --${{ matrix.arch }} --publish never > packaging.log 2>&1
+          node node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} --config src-tauri/tauri.node.conf.json > tauri-build.log 2>&1
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            { grep -aE "⨯|[Ee]rror" packaging.log | tail -6; tail -c 1500 packaging.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
+            { grep -aE "[Ee]rror" tauri-build.log | tail -6; tail -c 1500 tauri-build.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
               enc=$(printf '%s' "$line" | sed 's/%/%25/g')
-              echo "::error title=electron-builder::$enc"
+              echo "::error title=tauri-build::$enc"
             done
             exit 1
+          fi
+
+      # The installer must carry the Node runtime and the sidecar: an
+      # installer without them would be ~12 MB, not ~40 MB. When 7-Zip
+      # is on the runner, list the installer contents and require both
+      # files by name as well.
+      - name: Verify the installer carries Node and the sidecar
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe)
+          size=$(stat -c%s "$exe")
+          echo "Installer: $exe ($(awk -v s="$size" 'BEGIN {printf "%.1f MB", s/1048576}'))"
+          if [ "$size" -lt 20000000 ]; then
+            echo "::error title=bundle::Installer is only $size bytes — the bundled Node runtime is probably missing."
+            exit 1
+          fi
+          if command -v 7z >/dev/null 2>&1; then
+            listing=$(7z l "$exe")
+            echo "$listing" | grep -q "node.exe" || { echo "::error title=bundle::node.exe is not inside the installer."; exit 1; }
+            echo "$listing" | grep -q "sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the installer."; exit 1; }
+            echo "Installer contents carry node.exe and sidecar.mjs."
+          else
+            echo "::warning::7-Zip is not on this runner, so the installer contents were not listed; the size check above is the guard."
           fi
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-${{ matrix.arch }}
-          path: |
-            release/*.exe
-            release/*.blockmap
+          name: windows-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/
 
   # Built on the oldest supported Ubuntu, so the .deb and AppImage run on
   # older distributions too (a newer glibc would lock them out).
   build-linux:
     name: Build Linux (x86_64)
-    needs: [quality-gate, version-gate]
+    needs: [quality-gate, version-gate, rust-check]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-all]')
     runs-on: ubuntu-22.04
     steps:
@@ -307,28 +469,77 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
-      - name: Package (electron-builder)
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install Linux Build & WebKitGTK Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+          key: linux-release
+          cache-on-failure: true
+
+      # The sidecar needs a Node runtime inside the app: fetch the
+      # standalone Node 24 binary for this runner and stage it as a
+      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      - name: Fetch the bundled Node runtime
+        run: node scripts/ci/fetch-node-binary.mjs
+
+      # As on macOS, a failed build emits its log tail as ::error
+      # annotations.
+      - name: Build Tauri Package
         shell: bash
         run: |
           set +e
-          node node_modules/electron-builder/cli.js --linux --publish never > packaging.log 2>&1
+          node node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/tauri.node.conf.json > tauri-build.log 2>&1
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            { grep -aE "⨯|[Ee]rror" packaging.log | tail -6; tail -c 1500 packaging.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
+            { grep -aE "[Ee]rror" tauri-build.log | tail -6; tail -c 1500 tauri-build.log | head -6; } | grep -a . | fold -w 300 | head -12 | while IFS= read -r line; do
               enc=$(printf '%s' "$line" | sed 's/%/%25/g')
-              echo "::error title=electron-builder::$enc"
+              echo "::error title=tauri-build::$enc"
             done
             exit 1
           fi
+
+      # Both Linux packages must carry the Node runtime and the sidecar:
+      # extract the AppImage and list the .deb, and require both files.
+      # A package without Node would be ~12 MB, not ~40 MB.
+      - name: Verify the packages carry Node and the sidecar
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=$(ls src-tauri/target/release/bundle/appimage/*.AppImage)
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          for f in "$appimage" "$deb"; do
+            size=$(stat -c%s "$f")
+            echo "$f ($(awk -v s="$size" 'BEGIN {printf "%.1f MB", s/1048576}'))"
+            if [ "$size" -lt 20000000 ]; then
+              echo "::error title=bundle::$f is only $size bytes — the bundled Node runtime is probably missing."
+              exit 1
+            fi
+          done
+          chmod +x "$appimage"
+          "$appimage" --appimage-extract > /dev/null
+          for name in node sidecar.mjs LICENSE; do
+            find squashfs-root -name "$name" -type f | grep -q . || { echo "::error title=bundle::Missing in the AppImage: $name"; exit 1; }
+          done
+          dpkg-deb -c "$deb" | grep -q "resources/node" || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
+          dpkg-deb -c "$deb" | grep -q "electron/sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
+          echo "AppImage and .deb both carry node and sidecar.mjs."
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64
-          path: |
-            release/*.AppImage
-            release/*.deb
+          path: src-tauri/target/release/bundle/
 
   # Releases start as drafts: a person checks the files, then publishes.
   # Each release carries SHA256SUMS.txt and an SPDX software bill of materials.
@@ -347,16 +558,40 @@ jobs:
         with:
           path: release-artifacts/
 
+      # Tauri names every installer with its arch, so the two Windows
+      # builds can no longer collide the way the electron-builder ones
+      # did (both jobs emitted the same filename and the flat copy kept
+      # only one). The copy below still fails loudly when any expected
+      # installer is missing, instead of shipping a half-empty draft.
       - name: Collect the installers
+        env:
+          VERSION: ${{ needs.version-gate.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p release
-          find release-artifacts -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} release/ \;
+          find release-artifacts -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} release/ \;
           ls -l release
-          if [ -z "$(ls -A release)" ]; then
-            echo "::error title=release::No installers were found in the build artifacts."
+          missing=0
+          for f in "LocalAide_${VERSION}_aarch64.dmg" "LocalAide_${VERSION}_x64.dmg" "LocalAide_${VERSION}_x64-setup.exe" "LocalAide_${VERSION}_arm64-setup.exe"; do
+            if [ ! -f "release/$f" ]; then
+              echo "::error title=release::Missing installer in the draft: $f"
+              missing=1
+            fi
+          done
+          for pat in '*.AppImage' '*.deb'; do
+            count=0
+            for _f in release/$pat; do
+              [ -e "$_f" ] && count=$((count + 1))
+            done
+            if [ "$count" -ne 1 ]; then
+              echo "::error title=release::Expected exactly one $pat in the draft, found $count."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
+          echo "All six installers are in the draft."
 
       - name: Write the software bill of materials
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3

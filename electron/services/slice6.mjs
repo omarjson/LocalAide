@@ -1163,7 +1163,7 @@ export async function mcpHandleRpc(request, canWrite) {
   const fail = (code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
   if (request?.jsonrpc !== "2.0" || !method) return fail(-32600, "Invalid Request.");
   if (method === "initialize") {
-    return { jsonrpc: "2.0", id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "localaide", version: "0.2.5" } } };
+    return { jsonrpc: "2.0", id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "localaide", version: "0.2.6" } } };
   }
   if (method === "notifications/initialized" || method.startsWith("notifications/")) return null;
   if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
@@ -1177,7 +1177,7 @@ export async function mcpHandleRpc(request, canWrite) {
     }
     try {
       if (name === "localaide_describe") {
-        return { jsonrpc: "2.0", id, result: mcpText(`LocalAide 0.2.5 — a local-first desktop assistant. Tools: ${MCP_TOOLS.map((t) => t.name).join(", ")}. Memory notes, conversations, and one-question answers are available over this server.`) };
+        return { jsonrpc: "2.0", id, result: mcpText(`LocalAide 0.2.6 — a local-first desktop assistant. Tools: ${MCP_TOOLS.map((t) => t.name).join(", ")}. Memory notes, conversations, and one-question answers are available over this server.`) };
       }
       if (name === "localaide_list_threads") {
         const { listThreads } = await import("./threads.mjs");

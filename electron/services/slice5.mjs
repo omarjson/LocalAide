@@ -416,7 +416,7 @@ export function acpInitializeFrame() {
     params: {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: true, writeTextFile: false } },
-      clientInfo: { name: "LocalAide", version: "0.2.5" },
+      clientInfo: { name: "LocalAide", version: "0.2.6" },
     },
   });
 }
