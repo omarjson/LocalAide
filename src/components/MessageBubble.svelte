@@ -29,6 +29,10 @@
     citations?: Citation[];
     onRetry?: () => void;
     onEdit?: (newContent: string) => void;
+    /** Copy this message's thread into a new chat, up to and including it. */
+    onFork?: () => void;
+    /** Cut the chat back to this message, parking the tail as a branch. */
+    onRewind?: () => void;
     images?: string[];
     /** What LocalAide did before answering, newest last. */
     steps?: string[];
@@ -82,6 +86,8 @@
     citations = [],
     onRetry,
     onEdit,
+    onFork,
+    onRewind,
     images = [],
     steps = [],
     stats = null,
@@ -256,6 +262,8 @@
           {#if timeLabel}<span class="px-1.5 text-xs">{timeLabel}</span>{/if}
           <button type="button" onclick={copyMessage} class="msg-action" aria-label="Copy message" title="Copy"><Icon name={copied ? "check" : "copy"} class="h-4 w-4" /></button>
           {#if onEdit}<button type="button" onclick={() => { editDraft = content; isEditing = true; }} class="msg-action" aria-label="Edit and resend" title="Edit"><Icon name="pencil" class="h-4 w-4" /></button>{/if}
+          {#if onFork}<button type="button" onclick={onFork} class="msg-action" aria-label="Fork this chat from here" title="Fork — copy this chat into a new one up to here"><Icon name="merge" class="h-4 w-4" /></button>{/if}
+          {#if onRewind}<button type="button" onclick={onRewind} class="msg-action" aria-label="Rewind to this message" title="Rewind — cut everything after this message (kept as a branch)"><Icon name="undo" class="h-4 w-4" /></button>{/if}
           {#if onSendToOpenCode}<button type="button" onclick={onSendToOpenCode} class="msg-action" aria-label="Send to OpenCode" title="Send this task to OpenCode"><Icon name="code" class="h-4 w-4" /></button>{/if}
         </div>
       {/if}
@@ -391,6 +399,8 @@
       {#if !streaming && content}
         <div class={`mt-2 flex flex-wrap items-center gap-0.5 text-ink-500 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 ${isLast ? "opacity-100" : "opacity-0"}`}>
           <button type="button" onclick={copyMessage} class="msg-action" aria-label="Copy answer" title="Copy"><Icon name={copied ? "check" : "copy"} class="h-4 w-4" /></button>
+          {#if onFork}<button type="button" onclick={onFork} class="msg-action" aria-label="Fork this chat from here" title="Fork — copy this chat into a new one up to here"><Icon name="merge" class="h-4 w-4" /></button>{/if}
+          {#if onRewind}<button type="button" onclick={onRewind} class="msg-action" aria-label="Rewind to this message" title="Rewind — cut everything after this message (kept as a branch)"><Icon name="undo" class="h-4 w-4" /></button>{/if}
           {#if canSpeak && !streaming && content.trim()}<button type="button" onclick={toggleSpeak} aria-pressed={speaking} class="msg-action" aria-label={speaking ? "Stop reading aloud" : "Read aloud"} title={speaking ? "Stop reading" : "Read aloud"}><Icon name={speaking ? "stop" : "volume"} class="h-4 w-4" /></button>{/if}
           {#if onRetry}<button type="button" onclick={onRetry} class="msg-action" aria-label="Answer again" title="Answer again"><Icon name="refresh" class="h-4 w-4" /></button>{/if}
           {#if allowRaw}<button type="button" onclick={() => raw = !raw} aria-pressed={raw} class="msg-action" aria-label="Show plain text" title="Plain text"><Icon name="eye" class="h-4 w-4" /></button>{/if}

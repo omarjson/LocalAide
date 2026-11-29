@@ -538,6 +538,7 @@
               onOpenModels={() => navigate("models")}
               active={screen === "chat" && tab.key === chats.activeTabKey}
               startThread={{ id: tab.id, folder: tab.folder }}
+              tabKey={tab.key}
               onThreadStarted={(id) => tabThreadStarted(tab.key, id)}
               onTitleChanged={(title) => tabTitleChanged(tab.key, title)}
               onBusyChanged={(busy) => tabBusy(tab.key, busy)}

@@ -7,9 +7,13 @@
   import { flag } from "../lib/dev.svelte";
   import { slashItems, type SlashItem } from "../lib/slash";
   import { MAX_COMPOSER_FOLD, nextFoldLevel } from "../lib/composerFit";
+  import { api, errorMessage } from "../lib/api/client";
+  import { chats } from "../lib/chats.svelte";
+  import { MENTION_KIND_LABELS, mentionItems, mentionTrigger, type MentionItem } from "../lib/mentions";
+  import { historyDown, historyUp, loadPromptHistory, type HistoryWalk } from "../lib/promptHistory";
   import VoiceButton from "./VoiceButton.svelte";
   import { voice } from "../lib/voice.svelte";
-  import type { ChatAttachment, Skill } from "../lib/api/bindings";
+  import type { ChatAttachment, ChatThread, ContextFileHit, ModelChoice, ModelChoices, Skill } from "../lib/api/bindings";
 
   /** An MCP server as the tools menu shows it. */
   export interface ToolServer {
@@ -79,6 +83,13 @@
     onLoadModel?: () => void;
     /** Unload the model from memory. */
     onUnloadModel?: () => void;
+    /** Models for the @model mention; picking one answers with it. */
+    choices?: ModelChoices | null;
+    onSelectModel?: (choice: ModelChoice) => void;
+    /** @path: attach this workspace file to the message. */
+    onMentionPath?: (path: string) => void;
+    /** @thread: quote this saved chat into the composer; returns the quote. */
+    onMentionThread?: (thread: ChatThread) => Promise<string | null>;
   }
 
   let {
@@ -131,6 +142,10 @@
     memory = null,
     onLoadModel,
     onUnloadModel,
+    choices = null,
+    onSelectModel,
+    onMentionPath,
+    onMentionThread,
   }: Props = $props();
 
   const firstSuggestion = $derived(suggestions[0] ?? null);
@@ -140,6 +155,113 @@
   let skillCursor = $state(0);
   let attachMenuOpen = $state(false);
   let toolsMenuOpen = $state(false);
+  // Where the caret is, for the @ mention trigger. Tracked on keys, clicks
+  // and input so the menu follows the caret, not just the end of the text.
+  let cursor = $state(0);
+  const trackCursor = () => {
+    cursor = textareaEl?.selectionStart ?? input.length;
+  };
+  // @ mentions: the workspace file list loads once, the first time a
+  // mention opens, so the menu never waits on the disk for every keystroke.
+  let mentionFiles = $state<ContextFileHit[] | null>(null);
+  let mentionFilesLoading = $state(false);
+  const trigger = $derived(mentionTrigger(input, cursor));
+  // Escape hides the menu for this exact trigger; typing on (a new query
+  // or a new "@") brings it back.
+  let mentionDismissed = $state<{ start: number; query: string } | null>(null);
+  $effect(() => {
+    if (!trigger) {
+      mentionDismissed = null;
+      return;
+    }
+    if (mentionDismissed && (mentionDismissed.start !== trigger.start || mentionDismissed.query !== trigger.query)) mentionDismissed = null;
+  });
+  const mentionList = $derived(
+    trigger && !(mentionDismissed && mentionDismissed.start === trigger.start && mentionDismissed.query === trigger.query)
+      ? mentionItems(trigger.query, {
+          models: choices?.models ?? [],
+          skills,
+          files: mentionFiles ?? [],
+          threads: chats.threads,
+        })
+      : [],
+  );
+  let mentionCursor = $state(0);
+  $effect(() => {
+    if (mentionCursor >= mentionList.length) mentionCursor = 0;
+  });
+  $effect(() => {
+    if (!trigger || mentionFiles !== null || mentionFilesLoading) return;
+    mentionFilesLoading = true;
+    void api
+      .contextFilesList()
+      .then((res) => (mentionFiles = res.files))
+      .catch(() => (mentionFiles = []))
+      .finally(() => (mentionFilesLoading = false));
+  });
+
+  // Prompt history (Up/Down): -1 is the draft, otherwise the index into
+  // the saved prompts. Typing or sending leaves the walk behind.
+  let historyWalk = $state<HistoryWalk>({ index: -1, draft: "" });
+  const resetHistoryWalk = () => {
+    historyWalk = { index: -1, draft: "" };
+  };
+  const historyStep = (direction: 1 | -1) => {
+    const items = loadPromptHistory();
+    if (items.length === 0) return;
+    const step = direction === 1 ? historyUp(items, historyWalk, input) : historyDown(items, historyWalk);
+    historyWalk = step.walk;
+    input = step.text;
+    void tick().then(() => {
+      if (!textareaEl) return;
+      textareaEl.focus();
+      textareaEl.setSelectionRange(input.length, input.length);
+      trackCursor();
+    });
+  };
+
+  const pickMention = (item: MentionItem) => {
+    const t = trigger;
+    if (!t) return;
+    const before = input.slice(0, t.start);
+    const after = input.slice(cursor);
+    mentionCursor = 0;
+    if (item.kind === "model") {
+      const choice = choices?.models.find((m) => m.key === item.id);
+      input = `${before}${after}`.replace(/^ +/, "");
+      if (choice) onSelectModel?.(choice);
+    } else if (item.kind === "skill") {
+      const found = skills.find((s) => s.path === item.id);
+      if (!found) return;
+      input = `${before}${found.body}${after}`;
+      onPickSkill?.(found.body);
+    } else if (item.kind === "path") {
+      input = `${before}${after}`.replace(/^ +/, "");
+      onMentionPath?.(item.id);
+    } else {
+      const thread = chats.threads.find((x) => x.id === item.id);
+      if (!thread) return;
+      // A placeholder holds the spot while the chat loads; the quote
+      // replaces it, or the placeholder goes away when the load fails.
+      const placeholder = `From "${thread.title}": (loading…)`;
+      input = `${before}${placeholder}${after}`;
+      void onMentionThread?.(thread).then((quote) => {
+        if (quote) input = input.replace(placeholder, quote);
+        else input = input.replace(placeholder, "").replace(/^\n+/, "");
+      });
+    }
+    void tick().then(() => {
+      textareaEl?.focus();
+      trackCursor();
+    });
+  };
+
+  const mentionIcon: Record<MentionItem["kind"], IconName> = {
+    model: "models",
+    skill: "skills",
+    path: "file",
+    thread: "chat",
+  };
   // Experimental: Ctrl+Enter (Cmd+Enter on a Mac) sends, Enter adds a line.
   const ctrlEnterSends = $derived(flag("send_ctrl_enter"));
   // Bar-fit: how many pills are folded to glyphs (0–3: Tools, model,
@@ -242,6 +364,31 @@
   });
 
   const handleKeydown = (e: KeyboardEvent) => {
+    trackCursor();
+    if (mentionList.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        mentionCursor = (mentionCursor + 1) % mentionList.length;
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        mentionCursor = (mentionCursor - 1 + mentionList.length) % mentionList.length;
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        pickMention(mentionList[mentionCursor]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        mentionCursor = 0;
+        const t = trigger;
+        if (t) mentionDismissed = { start: t.start, query: t.query };
+        return;
+      }
+    }
     if (slashList.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -271,6 +418,18 @@
       input = firstSuggestion;
       return;
     }
+    // Up/Down walks the sent prompts when no menu is open. Typing a new
+    // line still works with Shift+Enter; plain Up/Down here is history.
+    if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      historyStep(1);
+      return;
+    }
+    if (e.key === "ArrowDown" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && historyWalk.index !== -1) {
+      e.preventDefault();
+      historyStep(-1);
+      return;
+    }
     // While an answer runs, Alt+Enter steers it with the draft.
     if (streaming && onSteer && e.key === "Enter" && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -287,6 +446,7 @@
       // Enter that confirms an IME composition (Chinese, Japanese, Korean)
       // must not send the message.
       if (e.isComposing || e.keyCode === 229 || e.repeat) return;
+      resetHistoryWalk();
       if (!streaming) onSend();
       else if (onQueue && input.trim()) onQueue();
     } else if (e.key === "Escape" && streaming) {
@@ -352,6 +512,34 @@
           {/if}
         </button>
       {/each}
+    </div>
+  {/if}
+
+  {#if mentionList.length > 0}
+    <div
+      class="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-[min(22rem,60vh)] overflow-y-auto rounded-xl border border-ink-700 bg-ink-950 shadow-2xl"
+      role="listbox"
+      aria-label="Mentions"
+      in:fly={{ y: 6, duration: dur(motion.base), easing: motion.enter }}
+    >
+      {#each mentionList as item, i (`${item.kind}:${item.id}`)}
+        {#if i === 0 || mentionList[i - 1].kind !== item.kind}<div class={`px-3 pb-1 pt-2 text-xs font-semibold text-ink-500 ${i > 0 ? "border-t border-ink-800" : ""}`}>{MENTION_KIND_LABELS[item.kind]}</div>{/if}
+        <button
+          type="button"
+          role="option"
+          aria-selected={i === mentionCursor}
+          onclick={() => pickMention(item)}
+          onmouseenter={() => (mentionCursor = i)}
+          class={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors ${i === mentionCursor ? "bg-veil/10" : ""}`}
+        >
+          <Icon name={mentionIcon[item.kind]} class="h-4 w-4 shrink-0 text-ink-400" />
+          <span class="shrink-0 font-mono text-ink-100">{item.kind === "skill" ? "" : "@"}{item.label}</span>
+          <span class="truncate text-ink-400">{item.hint}</span>
+        </button>
+      {/each}
+      {#if mentionFilesLoading}
+        <p class="px-3 py-2 text-xs text-ink-500">Looking for workspace files…</p>
+      {/if}
     </div>
   {/if}
 
@@ -428,8 +616,16 @@
       aria-busy={streaming}
       rows={1}
       onkeydown={handleKeydown}
+      onkeyup={trackCursor}
+      onclick={trackCursor}
       onpaste={handlePaste}
-      oninput={resize}
+      oninput={() => {
+        // Typing leaves a history walk behind; the walk only resumes
+        // from the box's own text.
+        resetHistoryWalk();
+        trackCursor();
+        resize();
+      }}
       class="field-bare block max-h-60 w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[15px] leading-6 text-ink-50 placeholder:text-ink-500"
     ></textarea>
 

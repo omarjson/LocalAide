@@ -118,6 +118,10 @@
     onFocusComposer: () => void;
     onSendQueuedNow: (id: number) => void;
     onOpenAddProvider: () => void;
+    /** @path: attach this workspace file to the message. */
+    onMentionPath?: (path: string) => void;
+    /** @thread: quote this saved chat into the composer; returns the quote. */
+    onMentionThread?: (thread: import("../lib/api/bindings").ChatThread) => Promise<string | null>;
   }
   let {
     run,
@@ -202,6 +206,8 @@
     onFocusComposer,
     onSendQueuedNow,
     onOpenAddProvider,
+    onMentionPath,
+    onMentionThread,
   }: Props = $props();
 </script>
 
@@ -308,6 +314,10 @@
       onSlashCommand={onSlashCommand}
       onEnhance={onEnhance}
       {enhancing}
+      {choices}
+      onSelectModel={onSelectModel}
+      {onMentionPath}
+      {onMentionThread}
       memory={memory}
       onLoadModel={onLoadModel}
       onUnloadModel={onUnloadModel}

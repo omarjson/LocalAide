@@ -6,7 +6,7 @@
   import { api, errorMessage } from "../lib/api/client";
   import { addQuestion, addSubagentStep, appendReasoning, appendText, effortLabel, finishTool, partsForSaving, setSkillChange, setTodos, setToolStatus, settleParts, startTool, textOf } from "../lib/chatParts";
   import PanelRail from "../components/PanelRail.svelte";
-  import { chats, loadThreads as loadSavedChats } from "../lib/chats.svelte";
+  import { chats, loadThreads as loadSavedChats, openChat } from "../lib/chats.svelte";
   import { dur, motion } from "../lib/motion";
   import { chatModes, dev, flag, moduleOn } from "../lib/dev.svelte";
   import { CHAT_OPTIONS_KEY, isChatMode, isPermissionMode, MODE_ICONS, onSharedApprovalMode, type PendingApproval } from "../lib/chatModes";
@@ -14,6 +14,8 @@
   import { requestSettings } from "../lib/nav.svelte";
   import { showToast } from "../lib/toast.svelte";
   import { branchCount as branchCountAt, saveBranch, swapBranch } from "../lib/branches.svelte";
+  import { clearDraft, draftKey, loadDraft, saveDraft } from "../lib/composerDrafts";
+  import { pushPromptHistory } from "../lib/promptHistory";
   import Slider from "../components/Slider.svelte";
   import ToolApprovalModal from "../components/ToolApprovalModal.svelte";
   import ChatSettingsSheet from "../components/ChatSettingsSheet.svelte";
@@ -348,6 +350,7 @@
     onOpenModels,
     active = true,
     startThread = null,
+    tabKey = null,
     onThreadStarted,
     onTitleChanged,
     onBusyChanged,
@@ -357,6 +360,8 @@
     active?: boolean;
     /** The chat this tab opens with: a saved thread, or a fresh chat. */
     startThread?: { id: string | null; folder: string | null } | null;
+    /** The tab's key, so an unsent draft in a fresh chat has a home. */
+    tabKey?: string | null;
     onThreadStarted?: (id: string) => void;
     onTitleChanged?: (title: string) => void;
     onBusyChanged?: (busy: boolean) => void;
@@ -365,6 +370,18 @@
   // The starting chat is consumed once, on mount; later changes are the
   // tab strip's own bookkeeping and are ignored.
   let startHandled = $state(false);
+
+  // The composer's draft, saved per thread (or per tab before the chat
+  // has an id) and restored when the chat opens again.
+  const currentDraftKey = () => draftKey(activeThreadId, tabKey);
+  let draftTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const text = input;
+    const key = currentDraftKey();
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => saveDraft(key, text), 300);
+    return () => clearTimeout(draftTimer);
+  });
 
   let mode = $state<ChatModeId>(isChatMode(savedOptions.mode) ? savedOptions.mode : "standard");
   let useWeb = $state(savedOptions.web === true);
@@ -720,6 +737,7 @@
     editingTitle = false;
     activeFolder = folder;
     messages = [];
+    input = loadDraft(draftKey(activeThreadId, tabKey));
     pendingFiles = [];
     allowedTools = [];
     approvals = {};
@@ -757,6 +775,7 @@
       void loadThreadId(start.id, start.folder);
     } else {
       activeFolder = start.folder;
+      input = loadDraft(draftKey(null, tabKey));
     }
   });
 
@@ -781,6 +800,7 @@
       messages = [];
       chatError = `That chat could not load: ${errorMessage(e)}`;
     }
+    input = loadDraft(draftKey(id, tabKey));
     // The thread list may have landed after this tab started opening.
     const saved = chats.threads.find((t) => t.id === id);
     if (saved) {
@@ -790,6 +810,14 @@
     scrollToBottom(true);
     repinAfterMeasure();
   };
+
+  // Saved chats keep text only. Images would be sent and then dropped.
+  const toTextOnly = (msgs: ChatMessage[]): ChatMessage[] =>
+    $state.snapshot(msgs).map(({ images: _images, steps: _steps, stats: _stats, ...rest }) => ({
+      ...rest,
+      parts: rest.parts && rest.parts.length > 0 ? partsForSaving(rest.parts) : undefined,
+      attachments: rest.attachments?.map((a) => ({ ...a, data_url: null })),
+    }));
 
   const persistCurrentThread = async () => {
     if (!activeThreadId) {
@@ -803,12 +831,7 @@
       activeThreadTitle = firstLine.length < messages[0].content.length ? `${firstLine}…` : firstLine;
     }
 
-    // Saved chats keep text only. Images would be sent and then dropped.
-    const textOnly = $state.snapshot(messages).map(({ images: _images, steps: _steps, stats: _stats, ...rest }) => ({
-      ...rest,
-      parts: rest.parts && rest.parts.length > 0 ? partsForSaving(rest.parts) : undefined,
-      attachments: rest.attachments?.map((a) => ({ ...a, data_url: null })),
-    }));
+    const textOnly = toTextOnly(messages);
     try {
       await api.saveChatThread(activeThreadId, activeThreadTitle, systemPrompt, textOnly, activeFolder);
       await loadThreads();
@@ -1242,6 +1265,11 @@
     if (!resume && !userMsg && (resend || fromQueue ? resendImages.length === 0 : pendingImages.length === 0 && files.length === 0)) return;
     if (!resend && !fromQueue && !resume) {
       input = "";
+      // A sent prompt joins the Up/Down history, and the draft is spent.
+      pushPromptHistory(userMsg);
+      clearDraft(currentDraftKey());
+    } else if (!resend && !resume) {
+      pushPromptHistory(userMsg);
     }
     suggestions = [];
     previousDraft = null;
@@ -1553,6 +1581,66 @@
       void persistCurrentThread();
       scrollToBottom(true);
       repinAfterMeasure();
+    }
+  };
+
+  // Fork: copy the chat up to and including this message into a new chat
+  // and open it in its own tab. The original chat is untouched.
+  const forkThread = async (index: number) => {
+    if (run.streaming || messages.length === 0) return;
+    const id = `t_${Date.now()}`;
+    const title = `${activeThreadTitle === "New Conversation" ? "Chat" : activeThreadTitle} (fork)`;
+    const forked = toTextOnly(messages.slice(0, index + 1));
+    try {
+      await api.saveChatThread(id, title, systemPrompt, forked, activeFolder);
+      await loadThreads();
+      openChat({ id, title, created_at: Date.now(), updated_at: Date.now(), message_count: forked.length, folder: activeFolder });
+      showToast("Forked into a new chat.");
+    } catch (e: unknown) {
+      chatError = `The chat could not be forked: ${errorMessage(e)}`;
+    }
+  };
+
+  // Rewind: cut the chat back to this message. The tail is parked as a
+  // branch, so the checkpoint chip on the message can bring it back.
+  const rewindTo = (index: number) => {
+    if (run.streaming || index >= messages.length - 1) return;
+    if (activeThreadId) saveBranch(activeThreadId, index, messages.slice(index + 1));
+    messages = messages.slice(0, index + 1);
+    void persistCurrentThread();
+    scrollToBottom(true);
+    repinAfterMeasure();
+  };
+
+  // @path: read the workspace file and attach its text to this message.
+  const attachMentionedFile = async (path: string) => {
+    if (pendingFiles.some((f) => f.name === path)) {
+      showToast(`${path} is already attached.`);
+      return;
+    }
+    try {
+      const ref = await api.contextRefsResolve(path);
+      pendingFiles.push({ name: ref.path || path, kind: "text", text: ref.text, chars: ref.text.length, truncated: ref.truncated });
+      showToast(`Attached ${path}.`);
+    } catch (e: unknown) {
+      chatError = `${path} could not be read: ${errorMessage(e)}`;
+    }
+  };
+
+  // @thread: quote the saved chat's last exchange into the composer.
+  // Returns null when the chat is empty or could not load, so the
+  // placeholder in the composer is dropped instead of quoted.
+  const quoteMentionedThread = async (thread: ChatThread): Promise<string | null> => {
+    try {
+      const msgs = await api.loadChatThread(thread.id);
+      const lastUser = [...msgs].reverse().find((m) => m.role === "user" && m.content.trim());
+      const lastAnswer = [...msgs].reverse().find((m) => m.role === "assistant" && m.content.trim());
+      const lines = [`From "${thread.title}":`];
+      if (lastUser) lines.push(`> ${lastUser.content.slice(0, 300)}`);
+      if (lastAnswer) lines.push(`> ${lastAnswer.content.slice(0, 500)}`);
+      return lines.length > 1 ? lines.join("\n") : null;
+    } catch {
+      return null;
     }
   };
 
@@ -2158,6 +2246,8 @@
                   onRestoreBranch={() => restoreBranch(idx)}
                   onRetry={msg.role === "assistant" && idx === messages.length - 1 ? retryLast : undefined}
                   onEdit={msg.role === "user" && !msg.steer ? (newText) => editTurn(newText, idx) : undefined}
+                  onFork={!run.streaming ? () => void forkThread(idx) : undefined}
+                  onRewind={!run.streaming && idx < messages.length - 1 ? () => rewindTo(idx) : undefined}
                   onSendToOpenCode={moduleOn("opencode") ? () => void sendToOpenCode(idx) : undefined}
                   onViewSubagent={(part) => (transcriptAgent = part)}
                   collapseLong={collapseQuestions}
@@ -2267,6 +2357,8 @@
     onFocusComposer={focusComposer}
     onSendQueuedNow={sendQueuedNow}
     onOpenAddProvider={openAddProvider}
+    onMentionPath={(path) => void attachMentionedFile(path)}
+    onMentionThread={quoteMentionedThread}
   />
 
   {#if addingProvider}
