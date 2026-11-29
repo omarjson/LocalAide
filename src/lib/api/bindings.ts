@@ -1372,6 +1372,90 @@ export interface UpdateProgressEvent {
   total: number | null;
 }
 
+/** One guest share link (slice 7). The plain token is never stored. */
+export interface GuestLink {
+  id: string;
+  thread_id: string;
+  label: string;
+  created_at: number;
+  expires_at: number;
+  revoked: boolean;
+  replies_used: number;
+  last_seen_at: number | null;
+}
+
+/** A guest link just created: the token (shown once) and the URL (null until sharing starts). */
+export interface GuestLinkCreated {
+  link: GuestLink;
+  token: string;
+  url: string | null;
+}
+
+/** One staged server update, as `~/.aiassistant/update-stage.json` holds it. */
+export interface ServerUpdateRecord {
+  state: "idle" | "checking" | "downloading" | "verifying" | "staged" | "failed";
+  version: string | null;
+  tag: string | null;
+  asset_name: string | null;
+  asset_size: number | null;
+  downloaded_bytes: number;
+  error: string | null;
+  updated_at: number;
+}
+
+/** The server-update staging state (slice 7). Install is never available. */
+export interface ServerUpdateStatus {
+  current_version: string;
+  stage: ServerUpdateRecord["state"];
+  record: ServerUpdateRecord | null;
+  install_blocked: string;
+}
+
+/** The release a server-update check found, and the asset this computer would stage. */
+export interface ServerUpdateCandidate {
+  version: string;
+  tag: string;
+  asset_name: string | null;
+  asset_size: number | null;
+  has_checksum: boolean;
+  asset_reason: string | null;
+}
+
+export interface ServerUpdateCheck {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  candidate: ServerUpdateCandidate | null;
+  release_url: string;
+  install_blocked: string;
+}
+
+/** Progress of staging a server update. */
+export interface ServerUpdateProgressEvent {
+  stage: "downloading" | "verifying";
+  downloaded: number;
+  total: number | null;
+}
+
+/** One provider-update row: a coding-agent driver or the local engine. */
+export interface ProviderUpdateRow {
+  id: string;
+  label: string;
+  kind: "driver" | "engine";
+  binary: string | null;
+  installed_version: string | null;
+  installed_raw: string | null;
+  latest_version: string | null;
+  update_available: boolean;
+  source: string | null;
+  note: string;
+}
+
+export interface ProviderUpdatesResult {
+  checked_at: number;
+  rows: ProviderUpdateRow[];
+}
+
 /** Encrypted local backup settings (ADR-0009). */
 export interface BackupConfigDto {
   target_dir: string | null;

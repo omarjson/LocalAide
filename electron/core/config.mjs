@@ -56,6 +56,10 @@ const DEFAULTS = {
   // existing field name is untouched. share_clients holds only SHA-256
   // hashes of tokens (plain tokens are shown once at issue time).
   share_clients: [],
+  // Slice 7: guest share links — one thread, one signed token, 24h TTL.
+  // Only SHA-256 hashes are stored (plain tokens are shown once, inside
+  // the link, at creation).
+  guest_links: [],
   fleet_machines: [],
   hub_nodes: [],
   network_admission: { mode: "open", hosts: [] },

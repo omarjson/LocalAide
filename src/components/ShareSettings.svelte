@@ -10,8 +10,9 @@
   import { formatBytes } from "../lib/format";
   import { refreshShare, setShare, share } from "../lib/share.svelte";
   import { beta, loadBeta } from "../lib/beta.svelte";
+  import { chats, loadThreads } from "../lib/chats.svelte";
   import { requestSettings } from "../lib/nav.svelte";
-  import type { PairInfo, ShareClient, ShareStarted } from "../lib/api/bindings";
+  import type { GuestLink, GuestLinkCreated, PairInfo, ShareClient, ShareStarted } from "../lib/api/bindings";
 
   let links = $state<ShareStarted | null>(null);
   let lan = $state(false);
@@ -73,6 +74,55 @@
     }
   };
 
+  // Guest links (slice 7): one thread, one signed token, 24h TTL. The
+  // guest reads that thread and replies; the owner's computer answers
+  // with read-only tools. Needs sharing on (the guest page is served by
+  // the share server) and the Beta switch on.
+  let guestLinks = $state<GuestLink[]>([]);
+  let guestThreadId = $state("");
+  let guestLabel = $state("");
+  let createdGuest = $state<GuestLinkCreated | null>(null);
+  let guestBusy = $state(false);
+
+  const loadGuestLinks = async () => {
+    try {
+      guestLinks = await api.guestLinks();
+    } catch {
+      guestLinks = [];
+    }
+  };
+
+  const createGuestLink = async () => {
+    if (!guestThreadId) return;
+    error = null;
+    createdGuest = null;
+    guestBusy = true;
+    try {
+      createdGuest = await api.guestLinkCreate(guestThreadId, guestLabel.trim() || "Guest link");
+      guestLabel = "";
+      guestLinks = await api.guestLinks();
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    } finally {
+      guestBusy = false;
+    }
+  };
+
+  const revokeGuestLink = async (id: string) => {
+    try {
+      guestLinks = await api.guestLinkRevoke(id);
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    }
+  };
+
+  const guestExpires = (link: GuestLink) => {
+    const left = link.expires_at * 1000 - Date.now();
+    if (left <= 0) return "expired";
+    const hours = Math.floor(left / 3600000);
+    return hours >= 1 ? `expires in ${hours} h` : `expires in ${Math.max(1, Math.round(left / 60000))} min`;
+  };
+
   onMount(() => {
     void refreshShare();
     if (!beta.loaded) void loadBeta();
@@ -80,6 +130,8 @@
     // screen opens, so a session started elsewhere still shows them.
     void loadPair();
     void loadClients();
+    void loadThreads();
+    void loadGuestLinks();
   });
 
   const loadPair = async () => {
@@ -237,17 +289,60 @@
       <div class="min-w-0 flex-1">
         <p class="font-semibold text-ink-50">Guest links</p>
         {#if beta.settings.guest_links_enabled}
-          <p class="text-[13px] leading-5 text-ink-400">Guest links are switched on in Beta, but creating one is not built yet — it arrives with the sharing work in the next slice. Nothing is shared until then.</p>
+          <p class="text-[13px] leading-5 text-ink-400">Share one conversation with a guest: they read it and reply, and this computer answers. Links last 24 hours, and a guest can send at most 50 replies. The guest page is served by the share server, so a link only works while sharing is on.</p>
         {:else}
           <p class="text-[13px] leading-5 text-ink-400">Share a thread with a guest who watches it live and sends messages you approve. Guest links are off in Beta.</p>
         {/if}
       </div>
       {#if !beta.settings.guest_links_enabled}
         <Button variant="secondary" onclick={() => requestSettings("beta")}>Turn on in Beta</Button>
-      {:else}
-        <span class="text-sm text-emerald-300">On — coming next slice</span>
       {/if}
     </div>
+    {#if beta.settings.guest_links_enabled}
+      {#if createdGuest}
+        <div class="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+          <p class="text-sm font-medium text-amber-200">Guest link for “{createdGuest.link.label}” — copy it now, it will not be shown again.</p>
+          {#if createdGuest.url}
+            <p class="mt-1 break-all font-mono text-xs text-amber-100">{createdGuest.url}</p>
+            <div class="mt-2 flex gap-2">
+              <Button variant="secondary" onclick={() => void copy("Guest link", createdGuest?.url ?? "")}>{copied === "Guest link" ? "Copied" : "Copy"}</Button>
+              <Button variant="subtle" onclick={() => (createdGuest = null)}>I saved it</Button>
+            </div>
+          {:else}
+            <p class="mt-1 text-sm text-amber-100">The link could not be built. Revoke this link and create it again while sharing is on.</p>
+            <div class="mt-2"><Button variant="subtle" onclick={() => (createdGuest = null)}>Done</Button></div>
+          {/if}
+        </div>
+      {/if}
+      {#if guestLinks.length > 0}
+        <ul class="mt-3 space-y-2">
+          {#each guestLinks as g (g.id)}
+            <li class="rounded-lg border border-ink-800 p-3">
+              <div class="flex flex-wrap items-center gap-2 text-sm">
+                <span class="font-medium text-ink-100">{g.label}</span>
+                <span class="text-xs text-ink-500">{g.revoked ? "revoked" : guestExpires(g)} · {g.replies_used} replies</span>
+                {#if !g.revoked && g.expires_at * 1000 > Date.now()}
+                  <button type="button" class="ml-auto text-xs text-ink-400 underline" onclick={() => void revokeGuestLink(g.id)}>Revoke</button>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="mt-3 flex flex-wrap items-end gap-2">
+        <label class="min-w-0 flex-1 text-xs text-ink-400">Conversation
+          <select bind:value={guestThreadId} class="mt-1 w-full rounded-lg border border-ink-700 bg-transparent px-2.5 py-1.5 text-sm text-ink-100" aria-label="Conversation to share">
+            <option value="">Pick a conversation…</option>
+            {#each chats.threads as t (t.id)}<option value={t.id}>{t.title || "Chat"}</option>{/each}
+          </select>
+        </label>
+        <label class="text-xs text-ink-400">Label
+          <input bind:value={guestLabel} class="mt-1 w-40 rounded-lg border border-ink-700 bg-transparent px-2.5 py-1.5 text-sm text-ink-100" placeholder="Guest link" />
+        </label>
+        <Button variant="primary" disabled={guestBusy || !guestThreadId || !status?.on} onclick={() => void createGuestLink()}>Create guest link</Button>
+      </div>
+      {#if !status?.on}<p class="mt-2 text-xs text-ink-500">Start sharing above first — the guest page is served by the share server, so a link created while it is off would have nowhere to point.</p>{/if}
+    {/if}
   </div>
 
   <!-- Authorized clients (slice 5): registered tokens with per-client scopes. -->

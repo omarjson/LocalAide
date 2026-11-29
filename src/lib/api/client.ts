@@ -149,6 +149,13 @@ import type {
   ShareStarted,
   ShareClient,
   ShareClientIssued,
+  GuestLink,
+  GuestLinkCreated,
+  ServerUpdateStatus,
+  ServerUpdateCheck,
+  ServerUpdateRecord,
+  ServerUpdateProgressEvent,
+  ProviderUpdatesResult,
   FleetState,
   FleetMachine,
   FleetMetrics,
@@ -572,6 +579,21 @@ export class ApiClient {
     const channel = new Channel<DownloadProgressEvent>();
     channel.onmessage = onProgress;
     return invoke<ProgramStatus>("share_cloudflared_fetch", { channel });
+  }
+
+  // Slice 7: guest share links — one thread, one signed token, 24h TTL.
+
+  async guestLinks(): Promise<GuestLink[]> {
+    return invoke<GuestLink[]>("guest_links");
+  }
+
+  /** Create a guest link. The token comes back once, inside the URL — show it, then forget it. */
+  async guestLinkCreate(threadId: string, label: string): Promise<GuestLinkCreated> {
+    return invoke<GuestLinkCreated>("guest_link_create", { thread_id: threadId, label });
+  }
+
+  async guestLinkRevoke(id: string): Promise<GuestLink[]> {
+    return invoke<GuestLink[]>("guest_link_revoke", { id });
   }
 
   // Slice 5: registered share clients with per-client scopes, fleet / hub /
@@ -1323,6 +1345,32 @@ export class ApiClient {
     const channel = new Channel<UpdateProgressEvent>();
     channel.onmessage = onProgress;
     await invoke("update_install", { channel });
+  }
+
+  // Slice 7: server self-update staging and provider updates.
+
+  async serverUpdateStatus(): Promise<ServerUpdateStatus> {
+    return invoke<ServerUpdateStatus>("server_update_status");
+  }
+
+  async serverUpdateCheck(): Promise<ServerUpdateCheck> {
+    return invoke<ServerUpdateCheck>("server_update_check");
+  }
+
+  /** Stage a newer release (download + checksum). The returned record names the stage it reached. */
+  async serverUpdateStage(onProgress: (event: ServerUpdateProgressEvent) => void): Promise<ServerUpdateRecord> {
+    const channel = new Channel<ServerUpdateProgressEvent>();
+    channel.onmessage = onProgress;
+    return invoke<ServerUpdateRecord>("server_update_stage", { channel });
+  }
+
+  /** Install a staged server update. Always refuses in this build — unsigned builds, no signed feed. */
+  async serverUpdateInstall(): Promise<void> {
+    await invoke("server_update_install");
+  }
+
+  async providerUpdates(force = false): Promise<ProviderUpdatesResult> {
+    return invoke<ProviderUpdatesResult>("provider_updates", { force });
   }
 
   /** The end of a local log: LocalAide's own ("app") or the model engine's. */

@@ -17,6 +17,7 @@
   import { dur } from "../lib/motion";
   import { speak, speechAvailable, stopSpeaking, systemVoices } from "../lib/speech";
   import { updateVoice, voice } from "../lib/voice.svelte";
+  import { grantVoicePermission, revokeVoicePermission, voiceGrantState, watchVoiceGrant } from "../lib/voiceGrant.svelte";
   import type { VoiceModels, VoiceUpdate } from "../lib/api/bindings";
 
   let models = $state<VoiceModels | null>(null);
@@ -39,6 +40,7 @@
     }
   };
   onMount(() => {
+    watchVoiceGrant();
     void load();
     rate = voice.settings?.rate ?? 1;
     const fill = () => (voices = systemVoices());
@@ -124,6 +126,27 @@
     <SettingsGroup>
       <SettingsRow icon="chat" title="Voice input" description="Shows the microphone button in the chat box. Off by default.">
         {#snippet control()}<Switch checked={s.enabled} label="Voice input" onchange={(on) => void set({ enabled: on })} />{/snippet}
+      </SettingsRow>
+      <!-- Microphone permission (slice 7, GOAT voiceConsent): one grant for
+           this computer, stored and revocation-aware. The mic button asks
+           first when there is no grant, and stays disabled while revoked. -->
+      <SettingsRow
+        icon="mic"
+        title="Microphone permission"
+        description={voiceGrantState.status === "granted"
+          ? "Allowed. The microphone button records while you hold it."
+          : voiceGrantState.status === "revoked"
+            ? "Revoked. Voice input is disabled until you allow it again here — the button will not ask on its own."
+            : "Not allowed yet. The microphone button asks the first time you hold it."}
+        class="border-t border-ink-800"
+      >
+        {#snippet control()}
+          {#if voiceGrantState.status === "granted"}
+            <Button variant="secondary" onclick={() => revokeVoicePermission()}>Revoke</Button>
+          {:else}
+            <Button variant="secondary" onclick={() => grantVoicePermission()}>Allow microphone</Button>
+          {/if}
+        {/snippet}
       </SettingsRow>
       <SettingsRow icon="lock" title="Local only" description={s.local_only ? "On. Voice never uses the network; online models are blocked." : "Off. Online models can be used; each call is in the online log."} class="border-t border-ink-800">
         {#snippet control()}<Switch checked={s.local_only} label="Local only" onchange={(on) => void set({ local_only: on })} />{/snippet}

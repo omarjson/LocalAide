@@ -14,11 +14,22 @@ import { AppError } from "../core/errors.mjs";
 import { loadConfig } from "../core/config.mjs";
 import { log } from "../core/log.mjs";
 import { cloudflaredBinary, ensureCloudflared, cloudflaredStatus } from "./download.mjs";
-import { listThreads, loadThread, saveThread } from "./threads.mjs";
+import { listThreads, loadThread, saveThread, readThread, appendMessage } from "./threads.mjs";
 import { startChat, cancelJob, decideTool } from "./chat.mjs";
 import { engineStatus } from "./engine.mjs";
 import { runSelfTest } from "./selftest.mjs";
 import { mcpHandleRpc, webhookReceive, applySyncNotes, syncNotesForPush } from "./slice6.mjs";
+import {
+  GUEST_LINK_MAX_ACTIVE,
+  GUEST_LINK_MAX_REPLIES,
+  cleanGuestReply,
+  findGuestLink,
+  guestLinkCanReply,
+  guestLinkLive,
+  guestLinkPublic,
+  guestLinkUrl,
+  newGuestLink,
+} from "./slice7.mjs";
 import { updateConfig } from "../core/config.mjs";
 import {
   cleanScopes,
@@ -31,6 +42,8 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = fs.readFileSync(path.join(here, "..", "share", "page.html"), "utf8");
 const SCRIPT = fs.readFileSync(path.join(here, "..", "share", "app.js"), "utf8");
+const GUEST_PAGE = fs.readFileSync(path.join(here, "..", "share", "guest.html"), "utf8");
+const GUEST_SCRIPT = fs.readFileSync(path.join(here, "..", "share", "guest.js"), "utf8");
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_FAILURES_PER_MINUTE = 30;
 
@@ -131,6 +144,51 @@ function touchClientSeen(client) {
 }
 
 const isObj = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+
+// ---- Guest share links: one thread, one signed token (slice 7) ------------------
+// GOAT's GuestShareService shape: signed token, 24h TTL, quotas, guest
+// read/reply view. Only the SHA-256 of a token is stored; the plain token
+// is shown once at creation, inside the link. The guest page is served by
+// this server, so a link only works while sharing is on — and only while
+// `beta.guest_links_enabled` is on; flipping the switch off refuses every
+// guest link at once, including existing ones.
+
+const guestLinks = () => loadConfig().guest_links ?? [];
+const saveGuestLinks = (list) => updateConfig((c) => { c.guest_links = list; });
+
+export function listGuestLinks() {
+  return guestLinks().map(guestLinkPublic);
+}
+
+/** Create a guest link for one thread. Returns the public record, the token (once), and the URL (null until sharing starts). */
+export function createGuestLink(threadId, label) {
+  if (loadConfig().beta?.guest_links_enabled !== true) {
+    throw AppError.invalidInput("Guest links are off in Beta. Turn them on in Settings → Beta first.");
+  }
+  const list = guestLinks();
+  if (list.filter((l) => guestLinkLive(l)).length >= GUEST_LINK_MAX_ACTIVE) {
+    throw AppError.invalidInput(`There are already ${GUEST_LINK_MAX_ACTIVE} active guest links. Revoke one first.`);
+  }
+  const { link, token } = newGuestLink({ thread_id: threadId, label });
+  saveGuestLinks([...list, link]);
+  const status = shareStatus();
+  return { link: guestLinkPublic(link), token, url: status.url ? guestLinkUrl(status.url, token) : null };
+}
+
+export function revokeGuestLink(id) {
+  const list = guestLinks().map((l) => (l.id === id ? { ...l, revoked: true } : l));
+  saveGuestLinks(list);
+  return list.map(guestLinkPublic);
+}
+
+/** The live link a guest token belongs to, or null. */
+export function findGuestLinkByToken(token) {
+  return findGuestLink(guestLinks(), token);
+}
+
+function bumpGuestLink(id, patch) {
+  saveGuestLinks(guestLinks().map((l) => (l.id === id ? { ...l, ...patch } : l)));
+}
 
 // ---- Pairing (pairing.rs) -------------------------------------------------
 
@@ -311,6 +369,11 @@ function currentModel() {
 const shareApprovals = new Map();
 const chatJobs = new Set();
 
+// One guest reply at a time, server-wide: the share server forwards one
+// channel's frames at a time, so a guest reply and a remote chat must
+// never stream together, or each would steal the other's frames.
+let guestReplyActive = false;
+
 /** Reads the request body with the same 2 MB cap as the Rust server. */
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -395,6 +458,120 @@ async function handle(req, res, shared, state) {
     } catch (e) {
       errorRes(res, 400, String(e?.message ?? e));
     }
+    return;
+  }
+
+  // Guest share links (slice 7): the guest page and its API sit before
+  // the token gate, like webhooks — a guest token is the only auth they
+  // need, and the pairing token must never be required for them. The beta
+  // switch is read live on every request, so turning guest links off
+  // refuses existing links at once.
+  if (method === "GET" && urlPath === "/guest") {
+    secureHeaders(res, "text/html; charset=utf-8");
+    res.end(GUEST_PAGE);
+    return;
+  }
+  if (method === "GET" && urlPath === "/guest.js") {
+    secureHeaders(res, "text/javascript; charset=utf-8");
+    res.end(GUEST_SCRIPT);
+    return;
+  }
+  if (urlPath.startsWith("/api/guest/")) {
+    const rest = urlPath.slice("/api/guest/".length).split("/");
+    const guestToken = rest[0] ?? "";
+    const guestAction = rest[1] ?? "";
+    if (loadConfig().beta?.guest_links_enabled !== true) {
+      stats.refused += 1;
+      errorRes(res, 403, "Guest links are switched off on the owner's computer.");
+      return;
+    }
+    const link = findGuestLinkByToken(guestToken);
+    if (!link) {
+      stats.refused += 1;
+      noteFailure();
+      errorRes(res, 401, "This guest link is not valid, or it expired. Ask the owner for a new one.");
+      return;
+    }
+    if (method === "GET" && guestAction === "thread") {
+      const thread = readThread(link.thread_id);
+      if (!thread) {
+        errorRes(res, 404, "That conversation is not here anymore.");
+        return;
+      }
+      if (!link.last_seen_at || nowSecs() - link.last_seen_at >= 3600) {
+        bumpGuestLink(link.id, { last_seen_at: nowSecs() });
+      }
+      jsonRes(res, {
+        id: thread.id,
+        title: thread.title ?? "Chat",
+        messages: (thread.messages ?? []).filter((m) => m?.content),
+        expires_at: link.expires_at,
+        replies_used: link.replies_used ?? 0,
+        replies_max: GUEST_LINK_MAX_REPLIES,
+      });
+      return;
+    }
+    if (method === "POST" && guestAction === "reply") {
+      if (guestReplyActive || shared.onFrame) {
+        errorRes(res, 409, "Another reply is running on this link — try again in a moment.");
+        return;
+      }
+      if (!guestLinkCanReply(link)) {
+        errorRes(res, 403, "This link has used all its replies.");
+        return;
+      }
+      try {
+        const body = await readBody(req);
+        const text = cleanGuestReply(body);
+        const thread = readThread(link.thread_id);
+        if (!thread) {
+          errorRes(res, 404, "That conversation is not here anymore.");
+          return;
+        }
+        // History first: startChat adds the new message itself, so the
+        // history must be everything before it, or the model sees it twice.
+        const history = (thread.messages ?? [])
+          .filter((m) => m?.content && !m.error)
+          .map((m) => ({ role: m.role, content: m.content }));
+        appendMessage(link.thread_id, { role: "user", content: text, guest: true, ts: Date.now() });
+        bumpGuestLink(link.id, { replies_used: (link.replies_used ?? 0) + 1, last_seen_at: nowSecs() });
+        guestReplyActive = true;
+        // Read-only tools only (web search, read a page, recall off,
+        // ask the user): files, skills, shell and subagents are off, so
+        // no approval can ever fire from a guest turn, and the guest can
+        // never change anything on the owner's computer.
+        const jobId = startChat(
+          {
+            message: text,
+            history,
+            thread_id: link.thread_id,
+            now: new Date().toString(),
+            use_files: false,
+            use_skills: false,
+            use_shell: false,
+            use_subagents: false,
+            use_recall: false,
+          },
+          shared.channelId,
+        );
+        chatJobs.add(jobId);
+        res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", ...secureFields() });
+        res.write(`${JSON.stringify({ type: "job", payload: { job_id: jobId } })}\n`);
+        shared.onFrame = (event) => {
+          if (!state.stopping) res.write(`${JSON.stringify(event)}\n`);
+        };
+        shared.jobDone = () => {
+          chatJobs.delete(jobId);
+          guestReplyActive = false;
+          res.end();
+        };
+      } catch (e) {
+        guestReplyActive = false;
+        if (!res.writableEnded) errorRes(res, 400, String(e?.message ?? e));
+      }
+      return;
+    }
+    errorRes(res, 404, "Not found.");
     return;
   }
 
@@ -506,6 +683,10 @@ async function handle(req, res, shared, state) {
   }
   if (method === "POST" && urlPath === "/api/chat") {
     if (needsScope("chat")) return;
+    if (guestReplyActive) {
+      errorRes(res, 409, "A guest reply is running — try again in a moment.");
+      return;
+    }
     try {
       const body = await readBody(req);
       // The link chats with the app's current model; it cannot pick another.
@@ -725,6 +906,7 @@ export async function startShare({ tunnel = true, lan = false } = {}) {
   running = {
     stop: () => {
       state.stopping = true;
+      guestReplyActive = false;
       bus.off("frame", onFrame);
       state.tunnelChild?.kill();
       server.close();

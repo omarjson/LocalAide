@@ -50,6 +50,7 @@ import * as rerank from "./services/rerank.mjs";
 import * as slice4 from "./services/slice4.mjs";
 import * as slice5 from "./services/slice5.mjs";
 import * as slice6 from "./services/slice6.mjs";
+import * as providerUpdates from "./services/providerUpdates.mjs";
 import * as drivers from "./services/drivers.mjs";
 import * as fleet from "./services/fleet.mjs";
 import * as headless from "./services/headless.mjs";
@@ -386,6 +387,22 @@ const commands = {
   system_health: guard(async () => systemHealth()),
   update_check: guard(async () => updates.updateCheck()),
   update_install: guard(async (args) => updates.updateInstall(args?.channel)),
+
+  // Slice 7: server self-update staging (check → download → verify →
+  // stage; install always refuses — unsigned builds, no signed feed) and
+  // provider updates (drivers + local engine, public feeds only).
+  server_update_status: guard(async () => updates.serverUpdateStatus()),
+  server_update_check: guard(async () => updates.serverUpdateCheck()),
+  server_update_stage: guard(async (args) =>
+    updates.serverUpdateStage((event) => {
+      try {
+        ch(args).send(event);
+      } catch {
+        /* the channel may close before staging ends */
+      }
+    })),
+  server_update_install: guard(async () => updates.serverUpdateInstall()),
+  provider_updates: guard(async (args) => providerUpdates.providerUpdates({ force: args.force === true })),
   ui_scale_get: guard(async () => assist.uiScaleGet()),
   ui_scale_set: guard(async (args) => assist.uiScaleSet(args.scale)),
 
@@ -1364,6 +1381,13 @@ const commands = {
   share_client_issue: guard(async (args) => share.issueShareClient(args.req ?? {})),
   share_client_revoke: guard(async (args) => share.revokeShareClient(String(args.id ?? ""))),
   share_client_scopes: guard(async (args) => share.setShareClientScopes(String(args.id ?? ""), args.scopes ?? [])),
+
+  // Slice 7: guest share links — one thread, one signed token, 24h TTL.
+  // Creation is blocked while `beta.guest_links_enabled` is off, and the
+  // share server refuses existing links while it is off.
+  guest_links: guard(async () => share.listGuestLinks()),
+  guest_link_create: guard(async (args) => share.createGuestLink(String(args.thread_id ?? ""), String(args.label ?? ""))),
+  guest_link_revoke: guard(async (args) => share.revokeGuestLink(String(args.id ?? ""))),
 
   // Slice 5: fleet / hub / remote machines / Connect / headless.
   fleet_get: guard(async () => fleet.fleetGet()),

@@ -1,13 +1,14 @@
 <script lang="ts">
   // Push to talk: hold to record, release to transcribe. Live models show
   // text while you speak; local and batch models transcribe on release.
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { Recorder, bytesToBase64 } from "../lib/audio";
   import { dur, motion } from "../lib/motion";
   import { deliveryOf, voice } from "../lib/voice.svelte";
+  import { grantVoicePermission, revokeVoicePermission, voiceGrantState, watchVoiceGrant } from "../lib/voiceGrant.svelte";
 
   interface Props {
     /** The transcript, after cleanup when it is on. */
@@ -18,19 +19,28 @@
   }
   let { onText, disabled = false, placement = "above" }: Props = $props();
 
-  type Phase = "idle" | "starting" | "recording" | "transcribing" | "tidying";
+  type Phase = "idle" | "ask" | "starting" | "recording" | "transcribing" | "tidying";
   let phase = $state<Phase>("idle");
   let levels = $state<number[]>(Array(32).fill(0));
   let started = 0;
   let elapsed = $state(0);
   let interim = $state("");
   let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let recorder: Recorder | null = null;
   let session: string | null = null;
   let liveDone: ((text: string) => void) | null = null;
   let liveText = "";
   let tick: ReturnType<typeof setInterval> | null = null;
   let errorTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Voice consent (slice 7, GOAT voiceConsent): one grant for this
+  // computer, stored and revocation-aware. No grant → ask first; revoked
+  // → the button stays disabled with the reason.
+  const grantStatus = $derived(voiceGrantState.status);
+  const revoked = $derived(grantStatus === "revoked");
+  onMount(() => watchVoiceGrant());
 
   const model = $derived(voice.settings?.model ?? "stt-whisper-tiny");
   const delivery = $derived(deliveryOf(model));
@@ -48,6 +58,16 @@
 
   const begin = async () => {
     if (disabled || phase !== "idle") return;
+    if (revoked) {
+      fail("Microphone access was revoked. Re-allow it in Settings → Voice.");
+      return;
+    }
+    if (grantStatus !== "granted") {
+      // No grant yet: ask first, before the microphone ever opens.
+      error = null;
+      phase = "ask";
+      return;
+    }
     error = null;
     interim = "";
     liveText = "";
@@ -76,10 +96,30 @@
     } catch (e: unknown) {
       recorder = null;
       const name = (e as { name?: string })?.name;
-      fail(name === "NotAllowedError" ? "LocalAide may not use the microphone. Allow it in your system settings, then try again." : name === "NotFoundError" ? "No microphone was found." : errorMessage(e));
+      if (name === "NotAllowedError") {
+        // The browser refused the microphone: that revokes the grant, so
+        // the button shows the reason instead of asking again next time.
+        revokeVoicePermission();
+        fail("LocalAide may not use the microphone. Allow it in your system settings, then allow it again in Settings → Voice.");
+      } else {
+        fail(name === "NotFoundError" ? "No microphone was found." : errorMessage(e));
+      }
       if (session) void api.voiceLiveStop(session);
       session = null;
     }
+  };
+
+  /** The user allowed the microphone from the ask panel: grant, then let
+   *  them hold the button again — recording must only run while held. */
+  const allowMic = () => {
+    if (!grantVoicePermission()) {
+      fail("The microphone permission could not be saved. Try again.");
+      return;
+    }
+    phase = "idle";
+    notice = "Microphone allowed — hold the button to talk.";
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (notice = null), 3000);
   };
 
   const end = async () => {
@@ -153,6 +193,7 @@
 
   onDestroy(() => {
     if (tick) clearInterval(tick);
+    if (noticeTimer) clearTimeout(noticeTimer);
     recorder?.cancel();
     if (session) void api.voiceLiveStop(session);
   });
@@ -169,8 +210,8 @@
     class={`mic ${phase === "recording" ? "mic-on" : ""}`}
     aria-label="Hold to talk"
     aria-pressed={phase === "recording"}
-    title={delivery === "local" ? "Hold to talk (transcribed on this computer)" : "Hold to talk (sent to an online model)"}
-    disabled={disabled || busy}
+    title={revoked ? "Microphone access was revoked — re-allow it in Settings → Voice" : grantStatus !== "granted" ? "Hold to talk — the microphone asks first" : delivery === "local" ? "Hold to talk (transcribed on this computer)" : "Hold to talk (sent to an online model)"}
+    disabled={disabled || busy || revoked}
     onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); void begin(); }}
     onpointerup={() => void end()}
     onpointercancel={() => void end()}
@@ -181,10 +222,19 @@
     {#if busy}<span class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>{:else}<Icon name="mic" class="h-4 w-4" />{/if}
   </button>
 
-  {#if phase !== "idle" || error}
+  {#if phase !== "idle" || error || notice}
     <div class={`panel ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"}`} role="status" aria-live="polite" in:fly={{ y: placement === "above" ? 6 : -6, duration: dur(motion.base), easing: motion.enter }}>
       {#if error}
         <p class="flex items-start gap-2 text-sm text-rose-300"><Icon name="alert" class="mt-0.5 h-4 w-4 shrink-0" />{error}</p>
+      {:else if notice}
+        <p class="text-sm text-ink-200">{notice}</p>
+      {:else if phase === "ask"}
+        <p class="text-sm font-medium text-ink-100">Allow the microphone?</p>
+        <p class="mt-1 text-[13px] leading-5 text-ink-400">LocalAide listens only while you hold the button. {delivery === "local" ? "Transcription runs on this computer." : "Audio goes to the online model you picked."} You can revoke this any time in Settings → Voice.</p>
+        <div class="mt-3 flex gap-2">
+          <button type="button" class="ask-allow" onclick={() => allowMic()}>Allow microphone</button>
+          <button type="button" class="ask-later" onclick={() => (phase = "idle")}>Not now</button>
+        </div>
       {:else}
         <div class="flex items-center gap-3">
           <span class={`dot ${phase === "recording" ? "dot-on" : ""}`} aria-hidden="true"></span>
@@ -242,6 +292,21 @@
     border: 1px solid var(--color-edge);
     background: var(--color-ink-950);
     padding: 0.7rem 0.8rem;
+  }
+  .ask-allow {
+    border-radius: 0.5rem;
+    background: var(--color-ember-500);
+    padding: 0.4rem 0.8rem;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-on-ember);
+  }
+  .ask-later {
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-edge);
+    padding: 0.4rem 0.8rem;
+    font-size: 13px;
+    color: var(--color-ink-200);
   }
   .wave {
     display: flex;

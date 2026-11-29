@@ -70,6 +70,11 @@
     ToolAuditEntry,
     UpdateCheckResponse,
     UpdateProgressEvent,
+    ServerUpdateStatus,
+    ServerUpdateCheck,
+    ServerUpdateRecord,
+    ServerUpdateProgressEvent,
+    ProviderUpdatesResult,
   } from "../lib/api/bindings";
 
   type SettingsSection = SettingsSectionId;
@@ -309,6 +314,17 @@
   let installProgress = $state<UpdateProgressEvent | null>(null);
   let installError = $state<string | null>(null);
 
+  // Slice 7: server self-update staging + provider updates. The server
+  // update stages (check → download → verify → stage) but never installs:
+  // builds are unsigned and there is no signed release feed.
+  let serverUpdate = $state<ServerUpdateStatus | null>(null);
+  let serverCheck = $state<ServerUpdateCheck | null>(null);
+  let serverBusy = $state(false);
+  let stageProgress = $state<ServerUpdateProgressEvent | null>(null);
+  let stageError = $state<string | null>(null);
+  let providerUpdates = $state<ProviderUpdatesResult | null>(null);
+  let providerBusy = $state(false);
+
   let backupConfig = $state<BackupConfigDto | null>(null);
   let backups = $state<BackupEntry[]>([]);
   let backupTargetInput = $state("");
@@ -404,7 +420,7 @@ let flagsFetching = $state(false);
     onSectionChange?.();
     if (section === "activity") void loadAudits();
     if (section === "backups") void loadBackup();
-    if (section === "about") void loadDiagnostics();
+    if (section === "about") void loadDiagnostics(), void loadServerUpdate(), void loadProviderUpdates();
     if (section === "integrations") void loadOpenCode(), void loadIntegrations();
   };
 
@@ -686,6 +702,84 @@ let flagsFetching = $state(false);
 
   const installPercent = $derived(
     installProgress?.total ? Math.min(100, Math.round((installProgress.downloaded / installProgress.total) * 100)) : null,
+  );
+
+  // Slice 7: load the staging state + provider versions when About opens
+  // (reads only this computer, plus the public release feeds on check).
+  const loadServerUpdate = async () => {
+    try {
+      serverUpdate = await api.serverUpdateStatus();
+    } catch (e: unknown) {
+      stageError = errorMessage(e);
+    }
+  };
+
+  const checkServerUpdate = async () => {
+    serverBusy = true;
+    stageError = null;
+    try {
+      serverCheck = await api.serverUpdateCheck();
+      serverUpdate = await api.serverUpdateStatus();
+    } catch (e: unknown) {
+      settingsNotice = errorMessage(e);
+    } finally {
+      serverBusy = false;
+    }
+  };
+
+  const stageServerUpdate = async () => {
+    serverBusy = true;
+    stageError = null;
+    stageProgress = { stage: "downloading", downloaded: 0, total: null };
+    try {
+      const record: ServerUpdateRecord = await api.serverUpdateStage((event) => {
+        stageProgress = event;
+      });
+      serverUpdate = await api.serverUpdateStatus();
+      if (record.state === "failed") stageError = record.error ?? "Staging failed.";
+    } catch (e: unknown) {
+      stageError = errorMessage(e);
+      await loadServerUpdate();
+    } finally {
+      serverBusy = false;
+      stageProgress = null;
+    }
+  };
+
+  const installServerUpdate = async () => {
+    // Always refuses in this build — the error IS the honest placeholder.
+    serverBusy = true;
+    stageError = null;
+    try {
+      await api.serverUpdateInstall();
+    } catch (e: unknown) {
+      stageError = errorMessage(e);
+    } finally {
+      serverBusy = false;
+    }
+  };
+
+  const loadProviderUpdates = async (force = false) => {
+    providerBusy = true;
+    try {
+      providerUpdates = await api.providerUpdates(force);
+    } catch (e: unknown) {
+      settingsNotice = errorMessage(e);
+    } finally {
+      providerBusy = false;
+    }
+  };
+
+  const serverStageLabel = $derived(
+    serverUpdate?.stage === "staged"
+      ? `Version ${serverUpdate.record?.version ?? ""} is staged`
+      : serverUpdate?.stage === "failed"
+        ? "Staging failed"
+        : serverUpdate?.stage === "downloading" || serverUpdate?.stage === "verifying"
+          ? "Staging in progress…"
+          : serverUpdate?.stage === "checking"
+            ? "Checking…"
+            : "Nothing staged",
   );
 
   // The command palette can open a section (and start an update check).
@@ -1516,6 +1610,107 @@ let flagsFetching = $state(false);
               </div>
             {:else}
               <p class="mt-3 text-sm text-ink-400">{updateInfo ? `You have the newest version, ${updateInfo.current_version}.` : "Not checked yet."}</p>
+            {/if}
+          </div>
+
+          <!-- Server self-update (slice 7, GOAT ServerUpdateAction): the
+               server stages downloading → verifying → staged, and install
+               is an honest placeholder — unsigned builds, no signed feed. -->
+          <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Server update</h3>
+          <div class="rounded-lg border border-ink-700 bg-ink-900 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="font-semibold text-ink-50">{serverStageLabel}</div>
+                <p class="mt-0.5 text-sm text-ink-400">Stages a newer release — download, then a SHA-256 check against the release's own checksums — without installing it.</p>
+              </div>
+              <Button variant="secondary" disabled={serverBusy} onclick={() => void checkServerUpdate()}>
+                <Icon name="refresh" class={`h-4 w-4 ${serverBusy ? "animate-spin" : ""}`} />
+                {serverBusy ? "Checking…" : "Check for a server update"}
+              </Button>
+            </div>
+            {#if serverCheck?.update_available && serverCheck.candidate}
+              <div class="mt-4 rounded-md border border-ink-700 bg-ink-800 p-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div class="font-semibold text-ink-50">Version {serverCheck.candidate.version} is ready to stage</div>
+                    <p class="text-sm text-ink-400">You have {serverCheck.current_version}.{#if serverCheck.candidate.asset_name} Asset: {serverCheck.candidate.asset_name}{serverCheck.candidate.asset_size ? ` (${formatBytes(serverCheck.candidate.asset_size)})` : ""}.{/if}{#if !serverCheck.candidate.has_checksum} This release publishes no checksum file, so staging will refuse to verify it.{/if}</p>
+                  </div>
+                  <Button variant="primary" disabled={serverBusy || !serverCheck.candidate.asset_name} onclick={() => void stageServerUpdate()}>
+                    <Icon name="download" class="h-4 w-4" />
+                    {stageProgress ? "Staging…" : "Download and verify"}
+                  </Button>
+                </div>
+                {#if serverCheck.candidate.asset_reason}
+                  <p class="mt-3 text-sm text-ink-400">{serverCheck.candidate.asset_reason}</p>
+                {/if}
+              </div>
+            {:else if serverCheck}
+              <p class="mt-3 text-sm text-ink-400">No newer server release — you have {serverCheck.current_version}.</p>
+            {/if}
+            {#if stageProgress}
+              <div class="mt-4">
+                <div class="h-1.5 overflow-hidden rounded-full bg-ink-800">
+                  {#if stageProgress.total}
+                    <div class="h-full rounded-full bg-ember-500 transition-[width] duration-300 ease-out" style={`width:${Math.min(100, Math.round((stageProgress.downloaded / stageProgress.total) * 100))}%`}></div>
+                  {:else}
+                    <div class="progress-indeterminate h-full w-1/3 rounded-full bg-ember-500"></div>
+                  {/if}
+                </div>
+                <p class="mt-2 text-sm text-ink-400" aria-live="polite">{stageProgress.stage === "verifying" ? "Checking the download against the release checksums…" : `Downloading${stageProgress.total ? ` · ${formatBytes(stageProgress.downloaded)} of ${formatBytes(stageProgress.total)}` : ""}`}</p>
+              </div>
+            {/if}
+            {#if serverUpdate?.stage === "staged"}
+              <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-ink-700 bg-ink-800 p-4">
+                <div>
+                  <div class="font-semibold text-ink-50">Version {serverUpdate.record?.version} staged</div>
+                  <p class="text-sm text-ink-400">Downloaded and checksum-verified. Installing it is not possible in this build.</p>
+                </div>
+                <Button variant="primary" disabled={serverBusy} onclick={() => void installServerUpdate()}>Install and restart</Button>
+              </div>
+            {/if}
+            {#if stageError}
+              <div class="mt-3"><ErrorBanner message={stageError} onDismiss={() => (stageError = null)} /></div>
+            {/if}
+            <p class="mt-3 text-sm text-ink-400">{serverUpdate?.install_blocked ?? "Install is not available in this build."}</p>
+          </div>
+
+          <!-- Provider updates (slice 7, GOAT ProviderUpdatesAction):
+               installed vs newest for the coding-agent drivers and the
+               local engine. A newer version is only claimed when a public
+               release feed reports one. -->
+          <h3 class="mb-2 mt-7 text-[15px] font-semibold text-ink-50">Provider updates</h3>
+          <div class="rounded-lg border border-ink-700 bg-ink-900 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="font-semibold text-ink-50">Coding agents and the local engine</div>
+                <p class="mt-0.5 text-sm text-ink-400">Installed versions against the newest the public release feeds report.{providerUpdates ? ` Checked ${new Date(providerUpdates.checked_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
+              </div>
+              <Button variant="secondary" disabled={providerBusy} onclick={() => void loadProviderUpdates(true)}>
+                <Icon name="refresh" class={`h-4 w-4 ${providerBusy ? "animate-spin" : ""}`} />
+                {providerBusy ? "Checking…" : "Check provider updates"}
+              </Button>
+            </div>
+            {#if providerUpdates}
+              <ul class="mt-4 space-y-2">
+                {#each providerUpdates.rows as row (row.id)}
+                  <li class="rounded-lg border border-ink-800 p-3">
+                    <div class="flex flex-wrap items-center gap-2 text-sm">
+                      <span class="font-medium text-ink-100">{row.label}</span>
+                      {#if row.update_available}
+                        <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-200">Update available</span>
+                      {:else if row.latest_version}
+                        <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-300">Newest</span>
+                      {:else}
+                        <span class="rounded-full bg-ink-800 px-2 py-0.5 text-xs font-semibold text-ink-300">No release feed</span>
+                      {/if}
+                      <span class="ml-auto text-xs tabular-nums text-ink-400">{row.installed_version ? `installed ${row.installed_version}` : "not installed"}{row.latest_version ? ` · newest ${row.latest_version}` : ""}</span>
+                    </div>
+                    <p class="mt-1 text-[13px] leading-5 text-ink-400">{row.note}</p>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="mt-3 text-sm text-ink-400">Not checked yet.</p>
             {/if}
           </div>
 

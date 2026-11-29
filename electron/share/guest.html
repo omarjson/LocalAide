@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>LocalAide · guest</title>
+<style>
+  :root {
+    --bg: #1c1c1e; --panel: #232325; --inset: #18181a; --line: #34343a; --line-2: #2a2a2e;
+    --ink: #f3f3f3; --ink-2: #c9c9cc; --ink-3: #9b9ba1; --ink-4: #75757c;
+    --ember: #e8680c; --ember-2: #ff8a3d; --on-ember: #1b1b1f; --ok: #34d399; --bad: #fda4af;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f5f7; --panel: #ffffff; --inset: #eef0f3; --line: #d2d6dc; --line-2: #e3e6ea;
+      --ink: #1b1b1f; --ink-2: #2e3036; --ink-3: #5b5f66; --ink-4: #6b6f76; --ember: #b54a00; --ember-2: #9a3f00; --on-ember: #fff; --ok: #047857; --bad: #be123c; color-scheme: light; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  button, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+  .app { display: flex; flex-direction: column; height: 100%; }
+  header { flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 20px; height: 52px; border-bottom: 1px solid var(--line-2); }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: color-mix(in oklab, var(--ember) 14%, transparent); color: var(--ember-2); white-space: nowrap; }
+  .log { flex: 1; overflow-y: auto; }
+  .col { max-width: 760px; margin: 0 auto; padding: 24px 20px 12px; display: grid; gap: 22px; }
+  .msg-user { justify-self: end; max-width: 85%; background: var(--panel); border: 1px solid var(--line-2); padding: 10px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; word-break: break-word; }
+  .msg-ai { display: grid; gap: 10px; }
+  .msg-ai p { margin: 0 0 .7em; } .msg-ai p:last-child { margin-bottom: 0; }
+  .msg-ai pre { margin: 0; background: var(--inset); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .msg-ai code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--inset); padding: 1px 5px; border-radius: 5px; }
+  .meta { font-size: 12px; color: var(--ink-4); }
+  .guest-tag { font-size: 11px; font-weight: 600; color: var(--ember-2); }
+  .composer { flex-shrink: 0; padding: 8px 20px 18px; }
+  .box { max-width: 760px; margin: 0 auto; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; }
+  .box:focus-within { border-color: var(--ember); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ember) 25%, transparent); }
+  .box textarea:focus-visible { outline: none; }
+  .box textarea { flex: 1; resize: none; border: 0; background: transparent; min-height: 24px; max-height: 200px; padding: 6px 0; line-height: 1.5; }
+  .send { width: 36px; height: 36px; border-radius: 999px; border: 0; background: var(--ember); color: var(--on-ember); display: grid; place-items: center; flex-shrink: 0; font-weight: 700; }
+  .send:disabled { background: var(--line); color: var(--ink-4); cursor: default; }
+  .note { max-width: 760px; margin: 8px auto 0; font-size: 12px; color: var(--ink-4); text-align: center; }
+  .center { display: grid; place-items: center; height: 100%; padding: 24px; text-align: center; }
+  .center .card { max-width: 420px; }
+  .center h2 { font-size: 20px; margin: 12px 0 6px; }
+  .center p { color: var(--ink-3); margin: 0; }
+  .brand-mark { width: 26px; height: 26px; border-radius: 8px; background: var(--ember); display: grid; place-items: center; color: var(--on-ember); font-weight: 700; font-size: 13px; }
+  .brand-mark.centered { margin: 0 auto; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; }
+  .opt:hover:not(:disabled) { border-color: var(--ink-4); }
+  .opt:disabled { opacity: .45; cursor: default; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .err { max-width: 760px; margin: 0 auto; padding: 0 20px 8px; color: var(--bad); font-size: 14px; }
+  .empty { color: var(--ink-3); text-align: center; padding: 48px 0; }
+</style>
+</head>
+<body>
+<div id="root" class="center"><div class="card"><div class="brand-mark centered">L</div><h2>Opening the shared conversation…</h2></div></div>
+<script src="/guest.js"></script>
+</body>
+</html>
