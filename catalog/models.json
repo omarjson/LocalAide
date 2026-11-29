@@ -36,7 +36,8 @@
             "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
             "quant": "Q4_K_M",
             "description": "Compact Qwen3 for very small machines. Text only.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "lfm2.5-230m-q4",
@@ -106,7 +107,8 @@
             "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
             "quant": "Q4_K_M",
             "description": "Small chat model with optional thinking mode.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "qwen3.5-2b-q4",
@@ -169,7 +171,8 @@
             "sha256": "1f21ba20ca249f6de1b7fcc436d95bba80a11d40060532bf6eb0c6a9e54e5d28",
             "quant": "Q4_K_M",
             "description": "IBM Granite 4.0 hybrid 3B. Good at tool calls and structured output.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "smollm3-3b-q4",
@@ -197,7 +200,8 @@
             "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
             "quant": "Q4_K_M",
             "description": "Qwen3 4B tuned for everyday answers. Text only.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "qwen3.5-4b-q4",
@@ -316,7 +320,8 @@
             "sha256": "120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4",
             "quant": "Q4_K_M",
             "description": "Strong general chat model with thinking mode.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "glm-5.3-flash-iq2xxs",
@@ -405,7 +410,8 @@
             "sha256": "d9baffe0c4c061e699ddeb8a51271f1e1bab29579a27ad3f213bf621a30b24ee",
             "quant": "Q4_K_M",
             "description": "IBM Granite 4.0 mixture-of-experts. Fast, since only 1B parameters run per token.",
-            "companions": []
+            "companions": [],
+            "legacy": true
         },
         {
             "id": "gemma4-12b-qat-q4",

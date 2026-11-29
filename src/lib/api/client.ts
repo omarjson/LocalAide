@@ -124,6 +124,7 @@ import type {
   SessionHit,
   RunTarget,
   RunAnswer,
+  FanoutAnswer,
   DoctorReport,
   DoctorFixReport,
   Agent,
@@ -287,6 +288,7 @@ export class ApiClient {
     systemPrompt: string | undefined | null,
     messages: ChatMessage[],
     folder?: string | null,
+    modelKey?: string | null,
   ): Promise<void> {
     return invoke<void>("chat_thread_save", {
       threadId,
@@ -294,6 +296,7 @@ export class ApiClient {
       systemPrompt,
       messages,
       folder: folder ?? null,
+      modelKey: modelKey ?? null,
     });
   }
 
@@ -1106,6 +1109,11 @@ export class ApiClient {
   /** Send one prompt to several OpenAI-compatible endpoints at once. */
   async multiRunChat(targets: RunTarget[], prompt: string): Promise<RunAnswer[]> {
     return invoke<RunAnswer[]>("multi_run_chat", { targets, prompt });
+  }
+
+  /** Fan out one prompt to saved picker models; one answer per model. */
+  async fanoutChat(targetKeys: string[], prompt: string): Promise<FanoutAnswer[]> {
+    return invoke<FanoutAnswer[]>("chat_fanout", { targets: targetKeys, prompt });
   }
 
   // Read-only local setup doctor (doctor.rs).

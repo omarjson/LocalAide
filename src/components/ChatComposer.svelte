@@ -22,6 +22,7 @@
     TodoItem,
   } from "../lib/api/bindings";
   import type { ContextSegment, ContextUsage } from "../lib/contextUsage";
+  import type { ModelTraits } from "../lib/modelTraits";
   import ChatInput, { type ToolServer } from "./ChatInput.svelte";
   import ContextMeter from "./ContextMeter.svelte";
   import ModelPicker from "./ModelPicker.svelte";
@@ -114,6 +115,25 @@
     onRefreshProvider: (providerId: string) => void;
     onChangeApprovalMode: (mode: ApprovalMode) => void;
     onEffortChange: (effort: string) => void;
+    /** Picker keys, most recent first, for the Recent section. */
+    recentKeys: string[];
+    /** The active model's traits, and the setter for them. */
+    traits: ModelTraits | null;
+    onTraits: (patch: Partial<ModelTraits>) => void;
+    /** A started chat is bound to its provider; other providers are disabled. */
+    lockedProviderId: string | null;
+    /** The project folder this chat works in, for its per-project default. */
+    folderName: string | null;
+    /** The picker key saved as this folder's default, if any. */
+    projectDefaultKey: string | null;
+    onSetProjectDefault: () => void;
+    onClearProjectDefault: () => void;
+    /** Called once per picker open, to refresh the model list. */
+    onPickerOpen: () => void;
+    /** Compare mode picked these models; fan one prompt out to them. */
+    onFanout: (keys: string[]) => void;
+    /** The models @model may offer; a locked chat only offers its provider. */
+    mentionChoices: ModelChoices | null;
     onCompact: () => void;
     onFocusComposer: () => void;
     onSendQueuedNow: (id: number) => void;
@@ -202,6 +222,17 @@
     onRefreshProvider,
     onChangeApprovalMode,
     onEffortChange,
+    recentKeys,
+    traits,
+    onTraits,
+    lockedProviderId,
+    folderName,
+    projectDefaultKey,
+    onSetProjectDefault,
+    onClearProjectDefault,
+    onPickerOpen,
+    onFanout,
+    mentionChoices,
     onCompact,
     onFocusComposer,
     onSendQueuedNow,
@@ -314,7 +345,7 @@
       onSlashCommand={onSlashCommand}
       onEnhance={onEnhance}
       {enhancing}
-      {choices}
+      choices={mentionChoices}
       onSelectModel={onSelectModel}
       {onMentionPath}
       {onMentionThread}
@@ -363,6 +394,16 @@
           refreshing={refreshingProvider}
           onManageProviders={moduleOn("online") ? onOpenAddProvider : undefined}
           onGetModels={onGetModels}
+          {recentKeys}
+          {traits}
+          {onTraits}
+          {lockedProviderId}
+          {folderName}
+          {projectDefaultKey}
+          {onSetProjectDefault}
+          {onClearProjectDefault}
+          onOpen={onPickerOpen}
+          {onFanout}
         />
       {/snippet}
     </ChatInput>

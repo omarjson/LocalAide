@@ -8,7 +8,9 @@
   import { dur, motion } from "../lib/motion";
   import { contextLabel, effortLabel } from "../lib/chatParts";
   import { formatGb } from "../lib/format";
-  import { anyFilterOn, matchesModel, NO_FILTERS, parseFilters, providerKey, providerList, providerModels, sectionOrder, type PickerFilters } from "../lib/modelPicker";
+  import { anyFilterOn, isLegacy, isUnavailable, matchesModel, NO_FILTERS, parseFilters, providerKey, providerList, providerModels, sectionOrder, shortName, splitLegacy, type PickerFilters } from "../lib/modelPicker";
+  import { recentModels } from "../lib/recentModels";
+  import { anyTraitSet, MAX_TOKENS_OPTIONS, NO_TRAITS, SERVICE_TIER_OPTIONS, TEMPERATURE_OPTIONS, maxTokensOptionId, serviceTierOptionId, temperatureOptionId, type ModelTraits } from "../lib/modelTraits";
   import type { ModelChoice, ModelChoices } from "../lib/api/bindings";
 
   interface Props {
@@ -27,6 +29,23 @@
     onEffort?: (effort: string) => void;
     /** The model this chat actually uses, when it overrides the default. */
     activeKey?: string | null;
+    /** Picker keys, most recent first, for the Recent section. */
+    recentKeys?: string[];
+    /** The active model's traits, and the setter for them. */
+    traits?: ModelTraits | null;
+    onTraits?: (patch: Partial<ModelTraits>) => void;
+    /** A started chat is bound to its provider; other providers are disabled. */
+    lockedProviderId?: string | null;
+    /** The project folder this chat works in, for its per-project default. */
+    folderName?: string | null;
+    /** The picker key saved as this folder's default, if any. */
+    projectDefaultKey?: string | null;
+    onSetProjectDefault?: () => void;
+    onClearProjectDefault?: () => void;
+    /** Called once per open, so the chat can refresh the model list. */
+    onOpen?: () => void;
+    /** Compare mode picked these models; fan one prompt out to them. */
+    onFanout?: (keys: string[]) => void;
   }
 
   let {
@@ -42,6 +61,16 @@
     effort = "auto",
     onEffort,
     activeKey = null,
+    recentKeys = [],
+    traits = null,
+    onTraits,
+    lockedProviderId = null,
+    folderName = null,
+    projectDefaultKey = null,
+    onSetProjectDefault,
+    onClearProjectDefault,
+    onOpen,
+    onFanout,
   }: Props = $props();
 
   const isChatActive = (m: ModelChoice) => (activeKey ? m.key === activeKey : m.active);
@@ -92,8 +121,72 @@
   const shown = $derived(viewing ?? (active ? providerKey(active) : providers[0]?.key ?? "local"));
   const provider = $derived(providers.find((p) => p.key === shown) ?? null);
   const list = $derived(providerModels(choices, shown, query, filters).slice().sort((a, b) => rank(providerKey(a)) - rank(providerKey(b))));
-  const elsewhere = $derived(query.trim() && list.length === 0 ? (choices?.models ?? []).filter((m) => providerKey(m) !== shown && matchesModel(m, query, filters)).slice(0, 8) : []);
-  const rows = $derived([...list, ...elsewhere]);
+  // A started chat is bound to its provider: other providers' models are
+  // disabled, and search never pulls them in from elsewhere.
+  const lockedOut = (m: ModelChoice) => lockedProviderId !== null && providerKey(m) !== lockedProviderId;
+  const lockedLabel = $derived(lockedProviderId ? (providers.find((p) => p.key === lockedProviderId)?.label ?? "its provider") : null);
+  const elsewhere = $derived(
+    query.trim() && list.length === 0 && !lockedProviderId
+      ? (choices?.models ?? []).filter((m) => providerKey(m) !== shown && matchesModel(m, query, filters)).slice(0, 8)
+      : [],
+  );
+  // The active model on a not-ready provider stays pinned at the top with
+  // its Unavailable badge, instead of vanishing from the picker.
+  const pinned = $derived(choices?.models.find(isUnavailable) ?? null);
+  // Recently used models, most recent first; only when nothing is searched.
+  const recents = $derived(!query.trim() && !anyFilter ? recentModels(choices, recentKeys) : []);
+  // Older models collapse under their provider; the active legacy model
+  // auto-expands its section when the picker opens.
+  const split = $derived(splitLegacy(list));
+  let legacyOpen = $state(false);
+  const visibleList = $derived(legacyOpen ? [...split.current, ...split.legacy] : split.current);
+  // Compare mode: tick models, then fan one prompt out to them.
+  let compareOn = $state(false);
+  let compareKeys = $state<string[]>([]);
+  const toggleCompare = (key: string) => {
+    compareKeys = compareKeys.includes(key) ? compareKeys.filter((k) => k !== key) : [...compareKeys, key];
+  };
+
+  /** One list row plus the section header above it, if it starts one. */
+  interface RowEntry {
+    m: ModelChoice;
+    header: string | null;
+  }
+  const entries = $derived.by((): RowEntry[] => {
+    const out: RowEntry[] = [];
+    const seen = new Set<string>();
+    const push = (m: ModelChoice, header: string | null) => {
+      if (seen.has(m.key)) return;
+      seen.add(m.key);
+      out.push({ m, header });
+    };
+    if (pinned) push(pinned, "Unavailable");
+    recents.forEach((m, i) => push(m, i === 0 ? "Recent" : null));
+    let sawFav = false;
+    let sawPlain = false;
+    let sawLegacy = false;
+    for (const m of visibleList) {
+      let header: string | null = null;
+      if (isLegacy(m)) {
+        if (!sawLegacy) {
+          header = "Older models";
+          sawLegacy = true;
+        }
+      } else if (m.favorite) {
+        if (!sawFav) {
+          header = "Starred";
+          sawFav = true;
+        }
+      } else if (!sawPlain) {
+        header = provider?.label ?? "Models";
+        sawPlain = true;
+      }
+      push(m, header);
+    }
+    elsewhere.forEach((m, i) => push(m, i === 0 ? "Other providers" : null));
+    return out;
+  });
+  const rows = $derived(entries.map((e) => e.m));
 
   // The model's own ladder, lowest first. A ladder with "medium" uses it as
   // the default rung (see ChatScreen); the off/on hybrids keep an Auto rung
@@ -112,8 +205,16 @@
       untrack(() => {
         view = "models";
         viewing = null;
-        cursor = Math.max(0, rows.findIndex(isChatActive));
+        // The active legacy model auto-expands its section (GOAT does the same) —
+        // before the cursor is placed, so it can land on the active row.
+        legacyOpen = !!(active && active.legacy);
+        cursor = Math.max(0, entries.findIndex((e) => isChatActive(e.m)));
+        compareOn = false;
+        compareKeys = [];
       });
+      // Refresh the model list for this workspace on open; the chat
+      // re-reads the choices and reloads a stale provider's list.
+      onOpen?.();
       void tick().then(() => searchEl?.focus());
     } else {
       query = "";
@@ -125,6 +226,11 @@
   });
 
   const pick = (m: ModelChoice) => {
+    if (lockedOut(m)) return;
+    if (compareOn) {
+      toggleCompare(m.key);
+      return;
+    }
     open = false;
     onSelect(m);
   };
@@ -209,6 +315,7 @@
     {/if}
     <span data-fold-label="model" class="max-w-[12rem] truncate font-medium text-ink-100">{chipLabel}</span>
     {#if active && levels.length > 0 && effort !== "auto" && !busy}<span data-fold-label="effort" class="text-ink-400">{effortLabel(effort)}</span>{/if}
+    {#if active?.unavailable}<span class="badge badge-unavail">Unavailable</span>{/if}
     <Icon name="chevron-down" class={`h-3 w-3 shrink-0 text-ink-500 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
   </button>
 
@@ -220,7 +327,7 @@
       {#if view === "providers"}
         <div class="p-1.5" role="listbox" aria-label="Providers">
           {#each providers as p (p.key)}
-            <button type="button" role="option" aria-selected={p.key === shown} class="prov-row" onclick={() => { viewing = p.key; view = "models"; query = ""; void tick().then(() => searchEl?.focus()); }}>
+            <button type="button" role="option" aria-selected={p.key === shown} disabled={lockedProviderId !== null && p.key !== lockedProviderId} class="prov-row" onclick={() => { viewing = p.key; view = "models"; query = ""; void tick().then(() => searchEl?.focus()); }}>
               <span class="prov-icon"><Icon name={p.key === "local" ? "computer" : p.router ? "plug" : "cloud"} class="h-3.5 w-3.5" /></span>
               <span class="min-w-0 flex-1 truncate text-sm text-ink-100">{p.label}</span>
               {#if p.badge}<span class="badge">{p.badge}</span>{/if}
@@ -244,12 +351,15 @@
           {/if}
         </div>
       {:else}
-        <button type="button" class="prov-head" onclick={() => (view = "providers")} aria-label={`Provider: ${provider?.label ?? "This computer"}. Change provider`}>
+        <button type="button" class="prov-head" disabled={lockedProviderId !== null} onclick={() => (view = "providers")} aria-label={`Provider: ${provider?.label ?? "This computer"}. Change provider`}>
           <span class="prov-icon"><Icon name={shown === "local" ? "computer" : provider?.router ? "plug" : "cloud"} class="h-3.5 w-3.5" /></span>
           <span class="min-w-0 flex-1 truncate text-left text-sm font-semibold text-ink-50">{provider?.label ?? "This computer"}</span>
           {#if provider?.badge}<span class="badge">{provider.badge}</span>{/if}
           <Icon name="chevron-right" class="h-4 w-4 text-ink-500" />
         </button>
+        {#if lockedLabel}
+          <p class="border-b border-ink-800 px-3 py-2 text-xs leading-5 text-ink-400">This chat continues on {lockedLabel}. Start a new chat to switch provider.</p>
+        {/if}
 
         <div class="flex items-center gap-2 px-3 pb-1 pt-2.5">
           <span class="text-xs font-semibold text-ink-500">Models</span>
@@ -267,9 +377,12 @@
           <button type="button" aria-pressed={filters.vision} onclick={() => toggleFilter("vision")} class={`fchip ${filters.vision ? "fchip-on" : ""}`}>Vision</button>
           <button type="button" aria-pressed={filters.tools} onclick={() => toggleFilter("tools")} class={`fchip ${filters.tools ? "fchip-on" : ""}`}>Tools</button>
           <button type="button" aria-pressed={filters.free} onclick={() => toggleFilter("free")} class={`fchip ${filters.free ? "fchip-on" : ""}`}>Free</button>
+          {#if onFanout}
+            <button type="button" aria-pressed={compareOn} onclick={() => { compareOn = !compareOn; compareKeys = []; }} class={`fchip ${compareOn ? "fchip-on" : ""}`} title="Tick several models, then send one prompt to all of them">Compare</button>
+          {/if}
           {#if anyFilter}
             <span class="ml-auto flex items-center gap-1.5">
-              <span class="text-xs tabular-nums text-ink-500">{list.length} {list.length === 1 ? "match" : "matches"}</span>
+              <span class="text-xs tabular-nums text-ink-500">{visibleList.length} {visibleList.length === 1 ? "match" : "matches"}</span>
               <button type="button" class="fchip" onclick={() => { filters = { ...NO_FILTERS }; }}>Clear</button>
             </span>
           {/if}
@@ -278,21 +391,22 @@
         <div id="model-list" role="listbox" aria-label="Models" class="max-h-[min(20rem,45vh)] overflow-y-auto px-1.5 pb-1.5" bind:this={listEl}>
           {#if noModels}
             <p class="px-3 py-5 text-center text-sm text-ink-400">No models yet. Download one to run on this computer, or add an online provider.</p>
-          {:else if rows.length === 0}
+          {:else if entries.length === 0}
             <p class="px-3 py-5 text-center text-sm text-ink-400">{query.trim() ? `No model matches “${query.trim()}”.` : provider?.needsRefresh ? "Press Load to see this provider's models." : "No models here yet."}</p>
           {/if}
-          {#each rows as m, index (m.key)}
-            {#if m.favorite && (index === 0 || !rows[index - 1].favorite)}<div class="px-2.5 pb-1 pt-2 text-xs font-semibold text-ink-500">Starred</div>{/if}
-            {#if !m.favorite && index > 0 && rows[index - 1].favorite}<div class="px-2.5 pb-1 pt-2 text-xs font-semibold text-ink-500">{provider?.label ?? "Models"}</div>{/if}
-            {#if index === list.length && elsewhere.length > 0}<div class="px-2.5 pb-1 pt-2 text-xs font-semibold text-ink-500">Other providers</div>{/if}
-            <div id={`model-opt-${index}`} data-index={index} role="option" aria-selected={isChatActive(m)} tabindex="-1" onclick={() => pick(m)} onkeydown={(e) => { if (e.key === " ") { e.preventDefault(); pick(m); } }} onmousemove={() => (cursor = index)} class={`row ${index === cursor ? "row-cursor" : ""} ${isChatActive(m) ? "row-active" : ""}`}>
+          {#each entries as { m, header }, index (m.key)}
+            {#if header}<div class="px-2.5 pb-1 pt-2 text-xs font-semibold text-ink-500">{header}</div>{/if}
+            <div id={`model-opt-${index}`} data-index={index} role="option" aria-selected={isChatActive(m)} aria-disabled={lockedOut(m)} tabindex="-1" onclick={() => pick(m)} onkeydown={(e) => { if (e.key === " ") { e.preventDefault(); pick(m); } }} onmousemove={() => (cursor = index)} class={`row ${index === cursor ? "row-cursor" : ""} ${isChatActive(m) ? "row-active" : ""} ${lockedOut(m) ? "row-locked" : ""}`} title={lockedOut(m) ? "This chat continues on another provider" : undefined}>
+              {#if compareOn}<span class={`compare-box ${compareKeys.includes(m.key) ? "compare-box-on" : ""}`} aria-hidden="true">{#if compareKeys.includes(m.key)}<Icon name="check" class="h-3 w-3" />{/if}</span>{/if}
               <span class="min-w-0 flex-1">
-                <span class={`block truncate text-sm ${isChatActive(m) ? "font-semibold text-ink-50" : "text-ink-100"}`} title={m.name}>{m.name}</span>
-                {#if index >= list.length || m.size_bytes || m.context}
-                  <span class="block truncate text-xs text-ink-500">{index >= list.length ? `${m.provider_label} · ` : ""}{m.size_bytes ? formatGb(m.size_bytes) : ""}{m.size_bytes && m.context ? " · " : ""}{m.context ? `${contextLabel(m.context)} context` : ""}</span>
+                <span class={`block truncate text-sm ${isChatActive(m) ? "font-semibold text-ink-50" : "text-ink-100"}`} title={m.name}>{shortName(m)}</span>
+                {#if providerKey(m) !== shown || m.size_bytes || m.context}
+                  <span class="block truncate text-xs text-ink-500">{providerKey(m) !== shown ? `${m.provider_label} · ` : ""}{m.size_bytes ? formatGb(m.size_bytes) : ""}{m.size_bytes && m.context ? " · " : ""}{m.context ? `${contextLabel(m.context)} context` : ""}</span>
                 {/if}
               </span>
               <span class="flex shrink-0 items-center gap-1">
+                {#if m.is_new}<span class="badge badge-new">New</span>{/if}
+                {#if m.unavailable}<span class="badge badge-unavail">Unavailable</span>{/if}
                 {#if m.vision}<span class="badge">Vision</span>{/if}
                 {#if m.reasoning}<span class="badge">Thinks</span>{/if}
                 {#if m.free && !m.local}<span class="badge badge-free">Free</span>{/if}
@@ -301,7 +415,18 @@
               </span>
             </div>
           {/each}
+          {#if split.legacy.length > 0 && !legacyOpen}
+            <button type="button" class="legacy-toggle" onclick={() => (legacyOpen = true)}>Older models ({split.legacy.length})<Icon name="chevron-right" class="h-3.5 w-3.5" /></button>
+          {/if}
         </div>
+
+        {#if compareOn && onFanout}
+          <div class="flex items-center gap-2 border-t border-ink-800 px-3 py-2.5">
+            <span class="text-xs text-ink-400">{compareKeys.length} selected</span>
+            <button type="button" class="fanout-btn" disabled={compareKeys.length === 0} onclick={() => { open = false; onFanout?.([...compareKeys]); }}>Fan out to {compareKeys.length === 1 ? "1 model" : `${compareKeys.length} models`}</button>
+            <button type="button" class="fchip ml-auto" onclick={() => { compareOn = false; compareKeys = []; }}>Done</button>
+          </div>
+        {/if}
 
         {#if levels.length > 1 && onEffort}
           <div class="border-t border-ink-800 px-3 pb-3 pt-2.5">
@@ -326,6 +451,62 @@
               <input bind:this={effortInput} type="range" min="0" max={levels.length - 1} step="1" value={level} aria-label="Thinking effort" aria-valuetext={effortLabel(levels[level])} oninput={(e) => setRung(Number((e.currentTarget as HTMLInputElement).value))} />
               <span class="effort-track" bind:this={effortTrack} aria-hidden="true"><span class="effort-fill"></span>{#each levels.slice(1, -1) as _, j (j)}<span class="effort-dot" style={`--at:${(j + 1) / (levels.length - 1)}`}></span>{/each}</span>
             </div>
+          </div>
+        {/if}
+
+        {#if onTraits && active}
+          {@const t = traits ?? NO_TRAITS}
+          <div class="border-t border-ink-800 px-3 pb-3 pt-2.5">
+            <div class="flex items-center gap-2 text-sm">
+              <span class="text-ink-400">Traits</span>
+              <span class="font-semibold text-ink-50">{shortName(active)}</span>
+              {#if anyTraitSet(t)}<span class="badge">Set</span>{/if}
+            </div>
+            <div class="mt-2 space-y-2">
+              <div class="trait-row">
+                <span class="trait-label">Temperature</span>
+                <span class="trait-btns" role="group" aria-label="Temperature">
+                  {#each TEMPERATURE_OPTIONS as o (o.id)}
+                    <button type="button" aria-pressed={temperatureOptionId(t.temperature) === o.id} onclick={() => onTraits?.({ temperature: o.value })} class={`fchip ${temperatureOptionId(t.temperature) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
+                  {/each}
+                </span>
+              </div>
+              <div class="trait-row">
+                <span class="trait-label">Max tokens</span>
+                <span class="trait-btns" role="group" aria-label="Max tokens">
+                  {#each MAX_TOKENS_OPTIONS as o (o.id)}
+                    <button type="button" aria-pressed={maxTokensOptionId(t.max_tokens) === o.id} onclick={() => onTraits?.({ max_tokens: o.value })} class={`fchip ${maxTokensOptionId(t.max_tokens) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
+                  {/each}
+                </span>
+              </div>
+              {#if !active.local}
+                <div class="trait-row">
+                  <span class="trait-label">Service tier</span>
+                  <span class="trait-btns" role="group" aria-label="Service tier">
+                    {#each SERVICE_TIER_OPTIONS as o (o.id)}
+                      <button type="button" aria-pressed={serviceTierOptionId(t.service_tier) === o.id} onclick={() => onTraits?.({ service_tier: o.value })} class={`fchip ${serviceTierOptionId(t.service_tier) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
+                    {/each}
+                  </span>
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
+
+        {#if folderName && active}
+          <div class="border-t border-ink-800 px-3 py-2.5">
+            {#if projectDefaultKey === active.key}
+              <div class="flex items-center gap-2 text-xs text-ink-400">
+                <Icon name="check" class="h-3.5 w-3.5 text-ink-200" />
+                <span class="flex-1">Default for {folderName}</span>
+                <button type="button" class="fchip" onclick={() => onClearProjectDefault?.()}>Clear</button>
+              </div>
+            {:else if onSetProjectDefault}
+              <button type="button" class="prov-row" onclick={() => onSetProjectDefault?.()}>
+                <span class="prov-icon"><Icon name="folder" class="h-3.5 w-3.5" /></span>
+                <span class="flex-1 text-sm text-ink-100">Set as default for {folderName}</span>
+              </button>
+            {/if}
           </div>
         {/if}
       {/if}
@@ -429,6 +610,78 @@
     /* The emerald token flips to #047857 in the light theme; a fixed mint
        was ~1.5:1 on the light page. */
     color: var(--color-emerald-300, #6ee7b7);
+  }
+  .badge-new {
+    background: color-mix(in oklab, var(--color-ember-500) 20%, transparent);
+    color: var(--color-ember-300);
+  }
+  .badge-unavail {
+    background: color-mix(in oklab, #f59e0b 18%, transparent);
+    color: #fbbf24;
+  }
+  .row-locked {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  .compare-box {
+    display: grid;
+    height: 1.1rem;
+    width: 1.1rem;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 0.25rem;
+    border: 1px solid var(--color-ink-600);
+    color: var(--color-ink-50);
+  }
+  .compare-box-on {
+    border-color: var(--color-ember-500);
+    background: var(--color-ember-500);
+  }
+  .legacy-toggle {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    border-radius: 0.5rem;
+    padding: 0.45rem 0.55rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink-400);
+  }
+  .legacy-toggle:hover {
+    background: color-mix(in oklab, var(--color-veil) 6%, transparent);
+    color: var(--color-ink-100);
+  }
+  .fanout-btn {
+    border-radius: 0.5rem;
+    background: var(--color-ember-500);
+    padding: 0.35rem 0.75rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-ink-50);
+  }
+  .fanout-btn:disabled {
+    opacity: 0.5;
+  }
+  .trait-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .trait-label {
+    width: 6.5rem;
+    flex-shrink: 0;
+    font-size: 0.8125rem;
+    color: var(--color-ink-400);
+  }
+  .trait-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .prov-row:disabled,
+  .prov-head:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
   }
   .refresh {
     display: inline-flex;

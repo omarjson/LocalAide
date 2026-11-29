@@ -34,7 +34,12 @@
   import { conversationMarkdown, exportFileName } from "../lib/chatExport";
   import { greetingAt, workedToday } from "../lib/greeting";
   import { loadLastUsedModel, resolveNewChatModel, saveLastUsedModel } from "../lib/lastModel";
-  import { resolveChoreModel } from "../lib/modelPicker";
+  import { loadRecentModels, recordRecentModel, saveRecentModels } from "../lib/recentModels";
+  import { loadModelTraits, saveModelTraits, setModelTraits, traitsFor, type ModelTraits } from "../lib/modelTraits";
+  import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault, type ProjectDefault } from "../lib/projectDefaults";
+  import { providerKey, resolveChoreModel } from "../lib/modelPicker";
+  import { folderName } from "../lib/chatGroups";
+  import FanoutDialog from "../components/FanoutDialog.svelte";
   import { cleanTitle, isGoodTitle } from "../lib/chatTitle";
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { ChatRunState } from "../lib/chatRun.svelte";
@@ -160,6 +165,12 @@
   // A new chat takes it when it is still usable; when it is not, the chat
   // falls back to the active model and says so in one honest line.
   let lastUsedKey = $state<string | null>(loadLastUsedModel());
+  // Recently used models, most recent first, for the picker's Recent section.
+  let recentKeys = $state<string[]>(loadRecentModels());
+  // Per-model traits (temperature, max tokens, service tier), by picker key.
+  let traitsMap = $state<Record<string, ModelTraits>>(loadModelTraits());
+  // Per-project defaults (model + effort), by folder path.
+  let projectDefaults = $state<Record<string, ProjectDefault>>(loadProjectDefaults());
   let modelNotice = $state<string | null>(null);
 
   let pickerBusy = $state(false);
@@ -170,6 +181,12 @@
   const newChatModel = $derived.by(() => {
     if (activeThreadId && chatModels[activeThreadId]) return null;
     if (!choices) return null;
+    // A project folder's default wins over the last-used model.
+    const project = defaultFor(projectDefaults, activeFolder);
+    if (project) {
+      const found = choices.models.find((m) => m.key === project.model_key);
+      if (found && (!found.local || choices.local_loaded)) return { key: found.key, fellBack: false };
+    }
     return resolveNewChatModel(lastUsedKey, choices.models, choices.local_loaded);
   });
   const activeChoice = $derived.by(() => {
@@ -193,6 +210,15 @@
     }
   });
   const onlineChoice = $derived(activeChoice && activeChoice.provider_id !== null ? activeChoice : null);
+  // A started chat is bound to its provider (GOAT's lockedProvider): once a
+  // chat has messages, the picker disables other providers' models.
+  const lockedProviderId = $derived(messages.length > 0 && activeChoice ? providerKey(activeChoice) : null);
+  // @model only offers the locked provider's models in a started chat.
+  const mentionChoices = $derived(
+    !choices || !lockedProviderId ? choices : { ...choices, models: choices.models.filter((m) => providerKey(m) === lockedProviderId) },
+  );
+  // The active model's traits, for the picker's Traits section and the send.
+  const activeTraits = $derived(activeChoice ? traitsFor(traitsMap, activeChoice.key) : null);
   // Whether a local model is loaded in the engine right now.
   let engineLoaded = $state(false);
   let chatError = $state<string | null>(null);
@@ -422,6 +448,9 @@
     if (!activeChoice) return "auto";
     const saved = efforts[activeChoice.key];
     if (saved && saved !== "auto") return saved;
+    // The project folder's default effort, for its default model.
+    const project = defaultFor(projectDefaults, activeFolder);
+    if (project && project.model_key === activeChoice.key && project.effort) return project.effort;
     return activeChoice.efforts.includes("medium") ? "medium" : "auto";
   });
   let autoCompactAt = $state(typeof savedOptions.autoCompactAt === "number" ? Math.max(50, Math.min(95, savedOptions.autoCompactAt)) : 95);
@@ -806,6 +835,9 @@
     if (saved) {
       activeThreadTitle = saved.title;
       systemPrompt = saved.system_prompt || "You are a helpful local AI assistant.";
+      // The thread file remembers its model; restore the pick when the
+      // localStorage map lost it (e.g. storage was cleared).
+      if (saved.model_key && !chatModels[id]) chatModels = { ...chatModels, [id]: saved.model_key };
     }
     scrollToBottom(true);
     repinAfterMeasure();
@@ -833,7 +865,7 @@
 
     const textOnly = toTextOnly(messages);
     try {
-      await api.saveChatThread(activeThreadId, activeThreadTitle, systemPrompt, textOnly, activeFolder);
+      await api.saveChatThread(activeThreadId, activeThreadTitle, systemPrompt, textOnly, activeFolder, activeChoice?.key ?? null);
       await loadThreads();
     } catch (e: unknown) {
       sendFailed = false;
@@ -1381,8 +1413,10 @@
           model,
           thread_id: activeThreadId,
           system_prompt: requestSystemPrompt,
-          temperature,
-          max_tokens: maxTokens,
+          // The active model's traits override the chat's own settings.
+          temperature: activeTraits?.temperature ?? temperature,
+          max_tokens: activeTraits?.max_tokens ?? maxTokens,
+          service_tier: activeTraits?.service_tier ?? undefined,
           mode,
           use_web: webAvailable && useWeb,
           use_recall: recallAvailable && useRecall,
@@ -1765,6 +1799,11 @@
 
   // Make the chosen model the one that answers. A local model loads first.
   const selectModel = async (choice: ModelChoice) => {
+    // A started chat is bound to its provider; switching provider needs a new chat.
+    if (lockedProviderId && providerKey(choice) !== lockedProviderId) {
+      showToast(`This chat continues on ${activeChoice?.provider_label ?? "its provider"}. Start a new chat to switch provider.`);
+      return;
+    }
     if (activeThreadId && chatModels[activeThreadId] === choice.key) return;
     pickerBusy = true;
     try {
@@ -1775,6 +1814,8 @@
       // And new chats start on it from now on.
       lastUsedKey = choice.key;
       saveLastUsedModel(choice.key);
+      recentKeys = recordRecentModel(recentKeys, choice.key);
+      saveRecentModels(recentKeys);
       modelNotice = null;
     } catch (e: unknown) {
       sendFailed = false;
@@ -1844,6 +1885,44 @@
     } finally {
       refreshingProvider = null;
     }
+  };
+
+  // Refresh the model list on picker open: re-read the choices, and reload
+  // the active provider's list when it is empty (stale). A stable const —
+  // the picker reads it in an $effect, so an inline arrow would re-fire.
+  const handlePickerOpen = () => {
+    void (async () => {
+      await loadChoices();
+      const stale = choices?.groups.find((g) => g.needs_refresh && g.provider_id === activeChoice?.provider_id);
+      if (stale) await refreshProvider(stale.provider_id);
+    })();
+  };
+
+  const setTraits = (patch: Partial<ModelTraits>) => {
+    if (!activeChoice) return;
+    traitsMap = setModelTraits(traitsMap, activeChoice.key, patch);
+    saveModelTraits(traitsMap);
+  };
+
+  // Fanout: one prompt to several picker models, each answer in its own thread.
+  let fanoutOpen = $state(false);
+  let fanoutTargets = $state<ModelChoice[]>([]);
+  const handleFanout = (keys: string[]) => {
+    fanoutTargets = (choices?.models ?? []).filter((m) => keys.includes(m.key));
+    if (fanoutTargets.length > 0) fanoutOpen = true;
+  };
+
+  const saveProjectDefaultForFolder = () => {
+    if (!activeFolder || !activeChoice) return;
+    projectDefaults = setProjectDefault(projectDefaults, activeFolder, activeChoice.key, effort === "auto" ? null : effort);
+    saveProjectDefaults(projectDefaults);
+    showToast(`${activeChoice.name} is now the default for ${folderName(activeFolder)}.`);
+  };
+
+  const clearProjectDefaultForFolder = () => {
+    if (!activeFolder) return;
+    projectDefaults = clearProjectDefault(projectDefaults, activeFolder);
+    saveProjectDefaults(projectDefaults);
   };
 
   const setEffort = (value: string) => {
@@ -2351,6 +2430,17 @@
     onSelectModel={(m) => void selectModel(m)}
     onToggleFavorite={(key) => void toggleFavorite(key)}
     onRefreshProvider={(id) => void refreshProvider(id)}
+    recentKeys={recentKeys}
+    traits={activeTraits}
+    onTraits={setTraits}
+    lockedProviderId={lockedProviderId}
+    folderName={activeFolder ? folderName(activeFolder) : null}
+    projectDefaultKey={activeFolder ? (projectDefaults[activeFolder]?.model_key ?? null) : null}
+    onSetProjectDefault={saveProjectDefaultForFolder}
+    onClearProjectDefault={clearProjectDefaultForFolder}
+    onPickerOpen={handlePickerOpen}
+    onFanout={handleFanout}
+    mentionChoices={mentionChoices}
     onChangeApprovalMode={setApprovalMode}
     onEffortChange={setEffort}
     onCompact={() => handleSlashCommand("compact")}
@@ -2366,6 +2456,10 @@
       <p class="mb-3 text-sm leading-6 text-ink-400">Your messages go to this provider only while the chat uses one of its models. A key is kept on this computer and sent only to the provider's own address.</p>
       <ProviderForm editing={null} onSaved={(status) => void providerSaved(status)} onCancel={() => (addingProvider = false)} />
     </Modal>
+  {/if}
+
+  {#if fanoutOpen}
+    <FanoutDialog targets={fanoutTargets} folder={activeFolder} onClose={() => (fanoutOpen = false)} />
   {/if}
 
   {#if dragging}

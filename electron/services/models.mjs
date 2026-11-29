@@ -112,6 +112,40 @@ export function capabilities(id, local) {
   };
 }
 
+// ---- Picker display: legacy, short names, newness ----------------------
+
+/** A model is "new" for two weeks after the app first sees it. */
+export const NEW_MODEL_DAYS = 14;
+
+/**
+ * Superseded cloud generations a provider still lists (GOAT's isLegacy).
+ * Only the clear cases: an older generation with a current successor.
+ */
+export function isLegacyModelId(id) {
+  const v = String(id ?? "").toLowerCase();
+  return (
+    /gpt-3\.5/.test(v) ||
+    /gpt-4(?![o1.])/.test(v) || // bare gpt-4 + dated snapshots, not 4o / 4.1
+    /gpt-4-turbo/.test(v) ||
+    /claude-(2|instant)/.test(v) ||
+    /claude-3/.test(v) ||
+    /gemini-1/.test(v) ||
+    /gemini-pro$/.test(v) ||
+    /qwen2([.-]|$)/.test(v)
+  );
+}
+
+/**
+ * The row's short name: "owner/model" loses the owner, "Vendor: Name"
+ * loses the vendor. The full name stays in the row's title attribute.
+ */
+export function shortModelName(name, model) {
+  let s = String(name || model || "").trim();
+  s = s.split("/").pop() ?? s;
+  s = s.replace(/^[A-Za-z][A-Za-z0-9_-]+:\s+/, "");
+  return s.trim() || String(model || "");
+}
+
 // ---- Catalog -----------------------------------------------------------
 
 let catalogCache = null;
@@ -218,6 +252,9 @@ export function getEntry(id) {
       id: found.id,
       name: found.name ?? found.id,
       kind: KNOWN_KINDS.has(found.kind) ? found.kind : "chat",
+      // The catalog marks superseded entries; the signature only covers
+      // id/sha256/size, so this flag never breaks verification.
+      legacy: found.legacy === true,
       license: found.license ?? "",
       file_size: found.file_size ?? 0,
       ram_estimate_gb: found.ram_estimate_gb ?? 0,
@@ -236,6 +273,7 @@ export function getEntry(id) {
       id: custom.id,
       name: custom.name ?? custom.id,
       kind: KNOWN_KINDS.has(custom.kind) ? custom.kind : "chat",
+      legacy: custom.legacy === true,
       license: custom.license ?? "",
       file_size: custom.file_size ?? 0,
       ram_estimate_gb: custom.ram_estimate_gb ?? 0,

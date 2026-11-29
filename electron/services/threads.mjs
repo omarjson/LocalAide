@@ -45,6 +45,7 @@ export function ensureThread(id, { title = "Chat" } = {}) {
     updated_at: now,
     messages: [],
     folder: null,
+    model_key: null,
   };
   writeThread(thread);
   return thread;
@@ -86,6 +87,7 @@ export function listThreads() {
         updated_at: stored.updated_at ?? 0,
         message_count: Array.isArray(stored.messages) ? stored.messages.length : 0,
         folder: stored.folder ?? null,
+        model_key: stored.model_key ?? null,
       });
     } catch {
       /* a half-written file is skipped, not fatal */
@@ -94,7 +96,7 @@ export function listThreads() {
   return out.sort((a, b) => b.updated_at - a.updated_at);
 }
 
-export function saveThread({ threadId, title, systemPrompt, messages, folder }) {
+export function saveThread({ threadId, title, systemPrompt, messages, folder, modelKey }) {
   if (!validThreadId(threadId)) throw AppError.invalidInput("That conversation id is not valid.");
   const existing = readThread(threadId);
   const thread = {
@@ -105,6 +107,9 @@ export function saveThread({ threadId, title, systemPrompt, messages, folder }) 
     updated_at: nowSecs(),
     messages: Array.isArray(messages) ? messages : [],
     folder: folder || existing?.folder || null,
+    // The model this chat answers on, so reopening it restores the pick
+    // even when localStorage was cleared.
+    model_key: modelKey ?? existing?.model_key ?? null,
   };
   writeThread(thread);
   return thread;

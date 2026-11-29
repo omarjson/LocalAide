@@ -47,6 +47,7 @@ type ShimThread = {
   updated_at: number;
   message_count: number;
   folder: string | null;
+  model_key?: string | null;
   messages: unknown[];
 };
 const savedShimThreads = (): ShimThread[] => {
@@ -186,11 +187,11 @@ type ModelChoicesFixture = {
 const chatModelsFixture = (): ModelChoicesFixture => ({
   models: [
     localChoice(),
-    localChoice({ key: "local:gemma-4-e4b", model: "gemma-4-e4b", name: "Gemma 4 E4B (QAT)", context: 131072, active: false, favorite: false }),
+    localChoice({ key: "local:gemma-4-e4b", model: "gemma-4-e4b", name: "Gemma 4 E4B (QAT)", context: 131072, active: false, favorite: false, legacy: true }),
     localChoice({ key: "local:spark-x2.6-3b-vision", model: "spark-x2.6-3b-vision", name: "Spark-X2.6 3B Vision", vision: true, context: 16384, active: false, favorite: false }),
-    remoteChoice({ key: "kilo:nvidia/nemotron-3.5-super-vl:free", model: "nvidia/nemotron-3.5-super-vl:free", name: "NVIDIA: Nemotron 3.5 Super VL (free)", vision: true, context: 1000000 }),
+    remoteChoice({ key: "kilo:nvidia/nemotron-3.5-super-vl:free", model: "nvidia/nemotron-3.5-super-vl:free", name: "NVIDIA: Nemotron 3.5 Super VL (free)", short_name: "Nemotron 3.5 Super VL", vision: true, context: 1000000 }),
     remoteChoice({ key: "kilo:anthropic/claude-opus-5.5", model: "anthropic/claude-opus-5.5", name: "Anthropic: Claude Opus 5.5", vision: true, context: 200000, efforts: ["off", "low", "medium", "high"] }),
-    remoteChoice({ key: "kilo:deepseek/deepseek-v4.1-flash-1017", model: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek: DeepSeek V4.1 Flash 1017", vision: true, context: 128000 }),
+    remoteChoice({ key: "kilo:deepseek/deepseek-v4.1-flash-1017", model: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek: DeepSeek V4.1 Flash 1017", vision: true, context: 128000, is_new: true }),
   ],
   groups: [
     { provider_id: "kilo", label: "Kilo Code (free, no key)", enabled: true, local_router: false, needs_refresh: false },
@@ -395,6 +396,16 @@ const fixtures: Record<string, Handler> = {
     return base;
   },
   chat_favorite_toggle: () => null,
+  chat_fanout: (args) => {
+    const keys = Array.isArray((args as Record<string, unknown>)?.targets) ? ((args as Record<string, unknown>).targets as unknown[]) : [];
+    const prompt = String((args as Record<string, unknown>)?.prompt ?? "");
+    return keys.map((key) => ({
+      key: String(key),
+      label: String(key).split(":").pop() ?? String(key),
+      text: `Preview answer from ${String(key)} for: ${prompt.slice(0, 80)}`,
+      error: null,
+    }));
+  },
   chat_starters: () => [
     { title: "Review this pull request", prompt: "Review this pull request for bugs and missing tests.", uses: 6 },
     { title: "Summarize sales.csv by quarter", prompt: "Summarize sales.csv by quarter.", uses: 4 },
@@ -423,6 +434,7 @@ const fixtures: Record<string, Handler> = {
       updated_at: Date.now(),
       message_count: ((args.messages as unknown[]) ?? []).length,
       folder: (args.folder as string | null) ?? null,
+      model_key: (args.modelKey as string | null) ?? null,
       messages: (args.messages as unknown[]) ?? [],
     });
     try {

@@ -263,6 +263,10 @@ async function runChat(req, { job, emit, controller }) {
   if (mode.temperature_cap !== null && temperature !== undefined) {
     temperature = Math.min(temperature, mode.temperature_cap);
   }
+  // The traits popover's service tier, per model; "auto" is not sent.
+  const serviceTier = ["default", "flex", "priority"].includes(String(req.service_tier ?? "").toLowerCase())
+    ? String(req.service_tier).toLowerCase()
+    : undefined;
   const allowTools = mode.id !== "strict";
   // A chat that works in a project folder jails its file tools there.
   const cwdRoot = req.folder && String(req.folder).trim() ? String(req.folder).trim() : null;
@@ -300,6 +304,7 @@ async function runChat(req, { job, emit, controller }) {
       effort,
       usage: true,
       forbidTools: false,
+      serviceTier,
     });
 
     emit({ type: "status", payload: { label: round === 1 ? "Thinking" : "Reading the results" } });

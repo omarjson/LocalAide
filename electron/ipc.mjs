@@ -19,7 +19,7 @@ import { appDir, workspaceDir, backupDir, dbPath, customModelsPath, modelsDir, c
 import * as downloads from "./services/download.mjs";
 
 import { startChat, cancelJob, steerJob, decideTool, summarize as summarizeText } from "./services/chat.mjs";
-import { loadEngine, unloadEngine, engineStatus, engineInfo, validatedEngineConfig, setEngineConfig } from "./services/engine.mjs";
+import { loadEngine, unloadEngine, engineStatus, engineInfo, validatedEngineConfig, setEngineConfig, localEndpoint } from "./services/engine.mjs";
 import { ensureThread } from "./services/threads.mjs";
 import { listThreads, loadThread, saveThread, deleteThread, exportThread, fileStem } from "./services/threads.mjs";
 import { summary as usageSummary, ledgerAdd, ledgerList } from "./services/usage.mjs";
@@ -141,6 +141,10 @@ function buildChatChoices() {
       efforts: caps.efforts,
       free: true,
       size_bytes: entry.file_size,
+      legacy: entry.legacy === true || models.isLegacyModelId(entry.id),
+      is_new: false,
+      short_name: models.shortModelName(entry.name, entry.id),
+      unavailable: false,
     });
   }
 
@@ -183,8 +187,97 @@ function buildChatChoices() {
         efforts: caps.efforts,
         free: m.free === true || localRouter,
         size_bytes: null,
+        legacy: m.legacy === true || models.isLegacyModelId(m.id),
+        is_new: false,
+        short_name: models.shortModelName(m.name || m.id, m.id),
+        unavailable: false,
       });
     }
+  }
+
+  // "New" is first-seen: a model counts as new for two weeks after the app
+  // first lists it. The stamp is written only when a key appears, so the
+  // list stays a cheap read the rest of the time. The first run seeds
+  // everything already listed as old — otherwise every model would read
+  // as "new" for two weeks after this ships; only models that appear
+  // after tracking starts earn the badge.
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const firstSeen = cfg.model_first_seen ?? {};
+  const seenBefore = Object.keys(firstSeen).length > 0;
+  const fresh = [];
+  for (const m of modelsOut) {
+    if (firstSeen[m.key] === undefined) {
+      firstSeen[m.key] = seenBefore ? nowSecs : nowSecs - (models.NEW_MODEL_DAYS + 1) * 86400;
+      fresh.push(m.key);
+    }
+    m.is_new = nowSecs - firstSeen[m.key] <= models.NEW_MODEL_DAYS * 86400;
+  }
+  if (fresh.length) {
+    updateConfig((c) => {
+      c.model_first_seen = { ...(c.model_first_seen ?? {}), ...Object.fromEntries(fresh.map((k) => [k, firstSeen[k]])) };
+    });
+  }
+
+  // Unavailable: the active model stays visible with its badge when its
+  // provider is switched off (or the local file is gone), instead of
+  // vanishing from the picker. Picking it again re-enables its provider.
+  if (activeKey && !modelsOut.some((m) => m.key === activeKey)) {
+    const [head, ...rest] = activeKey.split(":");
+    const modelId = rest.join(":");
+    let synth = null;
+    if (head === "local") {
+      const entry = models.getEntry(modelId);
+      if (entry) {
+        const caps = capabilities(`${entry.id} ${entry.name}`, true);
+        synth = {
+          active: true,
+          favorite: favorites.has(activeKey),
+          key: activeKey,
+          provider_id: null,
+          provider_label: "On this computer",
+          model: entry.id,
+          name: entry.name,
+          local: true,
+          reasoning: caps.reasoning,
+          vision: caps.vision,
+          tools: true,
+          context: models.effectiveContext(entry.id, cfg.context_tokens),
+          efforts: caps.efforts,
+          free: true,
+          size_bytes: entry.file_size,
+          legacy: entry.legacy === true || models.isLegacyModelId(entry.id),
+          is_new: false,
+          short_name: models.shortModelName(entry.name, entry.id),
+          unavailable: true,
+        };
+      }
+    } else {
+      const provider = (cfg.cloud_providers ?? []).find((p) => p.id === head);
+      const listed = provider ? cloud.providerModels(provider, cfg.active_cloud_model).find((m) => m.id === modelId) : null;
+      const caps = remoteCaps(listed ?? { id: modelId });
+      synth = {
+        active: true,
+        favorite: favorites.has(activeKey),
+        key: activeKey,
+        provider_id: head,
+        provider_label: provider?.label ?? "Removed provider",
+        model: modelId,
+        local: false,
+        name: listed?.name || modelId,
+        reasoning: caps.reasoning,
+        vision: caps.vision,
+        tools: caps.tools,
+        context: caps.context,
+        efforts: caps.efforts,
+        free: listed?.free === true,
+        size_bytes: null,
+        legacy: models.isLegacyModelId(modelId),
+        is_new: false,
+        short_name: models.shortModelName(listed?.name || modelId, modelId),
+        unavailable: true,
+      };
+    }
+    if (synth) modelsOut.push(synth);
   }
 
   return {
@@ -647,6 +740,7 @@ const commands = {
       systemPrompt: args.systemPrompt ?? null,
       messages: Array.isArray(args.messages) ? args.messages : [],
       folder: args.folder ?? null,
+      modelKey: args.modelKey ?? null,
     });
   }),
   chat_thread_delete: guard(async (args) => {
@@ -964,6 +1058,17 @@ const commands = {
   session_search: guard(async (args) => sessionSearch(String(args.query ?? ""))),
   session_reindex: guard(async () => sessionReindex()),
   multi_run_chat: guard(async (args) => multiRun(args.targets ?? [], String(args.prompt ?? ""))),
+  // Picker fanout: the same prompt to saved picker models, each answer
+  // tagged with its model key so the UI can open one thread per answer.
+  // Cloud models run on their saved provider; a local model only runs
+  // while it is the loaded one — the engine serves one model at a time.
+  chat_fanout: guard(async (args) => {
+    const keys = (Array.isArray(args.targets) ? args.targets : []).map((k) => String(k)).slice(0, 4);
+    const prompt = String(args.prompt ?? "").trim();
+    if (keys.length === 0) throw AppError.invalidInput("Pick at least one model to compare.");
+    if (!prompt) throw AppError.invalidInput("Write the prompt to send.");
+    return fanoutRun(keys, prompt);
+  }),
 
   // Policy, agents, workspace context
   policy_config_get: guard(async () => policyGet()),
@@ -1293,6 +1398,63 @@ async function multiRun(targets, prompt) {
     }
   });
   return Promise.all(runs);
+}
+
+/**
+ * Fanout over saved picker models: resolve each key to its provider's
+ * endpoint and key (or the loaded local engine), run the runnable ones,
+ * and keep every answer in the requested order — a model that cannot run
+ * answers with its reason instead of dropping out silently.
+ */
+async function fanoutRun(keys, prompt) {
+  const cfg = loadConfig();
+  const choices = buildChatChoices();
+  const status = engineStatus();
+  const local = localEndpoint();
+  const slots = keys.map((key) => ({ key, target: null, answer: null }));
+  for (const slot of slots) {
+    const choice = choices.models.find((m) => m.key === slot.key);
+    if (!choice) {
+      slot.answer = { key: slot.key, label: slot.key, text: "", error: "That model is no longer listed." };
+      continue;
+    }
+    if (choice.provider_id) {
+      const provider = (cfg.cloud_providers ?? []).find((p) => p.id === choice.provider_id);
+      if (!provider) {
+        slot.answer = { key: slot.key, label: choice.name, text: "", error: "That provider is no longer saved." };
+      } else if (provider.enabled === false || !onlineAllowed(cfg)) {
+        slot.answer = { key: slot.key, label: choice.name, text: "", error: `${provider.label} is switched off.` };
+      } else {
+        slot.target = {
+          label: choice.short_name || choice.name,
+          endpoint: provider.base_url.replace(/\/+$/, ""),
+          model: choice.model,
+          api_key: provider.api_key || null,
+          max_tokens: 1024,
+        };
+      }
+    } else {
+      const file = models.modelFilePath(choice.model);
+      const loaded = status.loaded && file && path.basename(file) === status.model;
+      if (!loaded || !local) {
+        slot.answer = { key: slot.key, label: choice.name, text: "", error: `${choice.name} isn't loaded. Load it in the model menu first.` };
+      } else {
+        slot.target = {
+          label: choice.name,
+          endpoint: local.url.replace(/\/chat\/completions$/, ""),
+          model: choice.model,
+          api_key: local.bearer ?? null,
+          max_tokens: 1024,
+        };
+      }
+    }
+  }
+  const runnable = slots.filter((s) => s.target);
+  const ran = await multiRun(runnable.map((s) => s.target), prompt);
+  runnable.forEach((slot, i) => {
+    slot.answer = { key: slot.key, label: ran[i].label, text: ran[i].text, error: ran[i].error };
+  });
+  return slots.map((s) => s.answer);
 }
 
 function policyGet() {

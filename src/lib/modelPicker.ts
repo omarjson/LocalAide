@@ -84,6 +84,29 @@ export function providerKey(m: ModelChoice): string {
   return m.provider_id ?? "local";
 }
 
+/** The row's short name: the backend's short_name when it sent one. */
+export function shortName(m: ModelChoice): string {
+  return m.short_name?.trim() || m.name;
+}
+
+/** True when the backend marks this model as an older generation. */
+export function isLegacy(m: ModelChoice): boolean {
+  return m.legacy === true;
+}
+
+/** True when the model is the active one on a not-ready provider. */
+export function isUnavailable(m: ModelChoice): boolean {
+  return m.unavailable === true;
+}
+
+/** Split one provider's models into current and older (legacy) ones. */
+export function splitLegacy(items: ModelChoice[]): { current: ModelChoice[]; legacy: ModelChoice[] } {
+  return {
+    current: items.filter((m) => !m.legacy),
+    legacy: items.filter((m) => m.legacy),
+  };
+}
+
 export interface PickerProvider {
   key: string;
   providerId: string | null;

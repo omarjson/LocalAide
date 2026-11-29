@@ -226,6 +226,14 @@ export interface ModelChoice {
   favorite: boolean;
   active: boolean;
   size_bytes: number | null;
+  /** An older generation (catalog flag or a superseded cloud family). */
+  legacy?: boolean;
+  /** First listed within the last two weeks. */
+  is_new?: boolean;
+  /** Short display name: no owner prefix, no "Vendor: " prefix. */
+  short_name?: string;
+  /** The active model on a provider that is switched off or gone. */
+  unavailable?: boolean;
 }
 
 export interface ModelGroup {
@@ -400,6 +408,8 @@ export interface ChatThread {
   message_count: number;
   /** The project folder this chat works in; null for a plain chat. */
   folder?: string | null;
+  /** The picker key this chat answers on; null when it never picked one. */
+  model_key?: string | null;
 }
 
 export interface ChatStreamRequest {
@@ -432,6 +442,8 @@ export interface ChatStreamRequest {
   target?: ChatTarget;
   /** "auto", "off", "on", "low", "medium", "high"… */
   effort?: string;
+  /** The traits popover's service tier (default / flex / priority); omit for auto. */
+  service_tier?: string;
   attachments?: ChatAttachment[];
   /** The user's local date and time. */
   now?: string;
@@ -1359,6 +1371,14 @@ export interface RunTarget {
 
 /** Answer (or per-target error) from one target of a multi-run. */
 export interface RunAnswer {
+  label: string;
+  text: string;
+  error?: string | null;
+}
+
+/** One fanout answer: the model key rides along so the UI can open one thread per answer. */
+export interface FanoutAnswer {
+  key: string;
   label: string;
   text: string;
   error?: string | null;

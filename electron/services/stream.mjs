@@ -19,13 +19,16 @@ export const thinkingAllowance = (effort) => {
 };
 
 /** The request body for one round. */
-export function buildBody({ model, messages, maxTokens, temperature, tools, effort, usage, forbidTools, stream = true }) {
+export function buildBody({ model, messages, maxTokens, temperature, tools, effort, usage, forbidTools, stream = true, serviceTier }) {
   const body = { model: model || undefined, messages, stream };
   if (Number.isFinite(maxTokens) && maxTokens > 0) body.max_tokens = Math.round(maxTokens);
   if (Number.isFinite(temperature)) body.temperature = temperature;
   if (tools?.length && !forbidTools) body.tools = tools;
   if (effort.kind === "level") body.reasoning_effort = effort.level;
   if (effort.kind === "off") body.reasoning_effort = "none";
+  // A per-model service tier (OpenAI-style: default / flex / priority).
+  // Only sent when the user picked one; "auto" means the provider decides.
+  if (serviceTier) body.service_tier = serviceTier;
   if (usage) body.stream_options = { include_usage: true };
   for (const key of Object.keys(body)) if (body[key] === undefined) delete body[key];
   return body;
