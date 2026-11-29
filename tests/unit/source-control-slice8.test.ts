@@ -160,12 +160,19 @@ test("discover: a non-repo folder fails plainly", async () => {
 
 // ---- 6. live GitHub read (public, no token) ----------------------------------
 
-test("live GitHub: public PR list for omarjson/LocalAide parses", async () => {
+test("live GitHub: public PR list for omarjson/LocalAide parses", async (t) => {
   const base = "https://api.github.com";
   const response = await fetch(`${base}/repos/omarjson/LocalAide/pulls?state=all&per_page=5`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "LocalAide" },
     signal: AbortSignal.timeout(20_000),
   });
+  // Unauthenticated reads share the runner's egress-IP rate limit, so
+  // GitHub can answer 403/429 with nothing to parse. That is the
+  // network's state, not a product failure — skip instead of failing.
+  if (response.status === 403 || response.status === 429) {
+    t.skip(`GitHub rate-limited this unauthenticated read (HTTP ${response.status}).`);
+    return;
+  }
   assert.equal(response.status, 200);
   const rows = await response.json();
   assert.ok(Array.isArray(rows));

@@ -148,16 +148,22 @@ fn render(names: &[String]) -> String {
     out.push_str("// One thin proxy command per name in the IPC command table,\n");
     out.push_str("// except the native commands (see NATIVE_COMMANDS in build.rs),\n");
     out.push_str("// which src/native.rs implements in the Rust shell.\n\n");
+    // The name tables exist for the generated coverage test below, which
+    // is the only reader; without this, Clippy's -D warnings flags them
+    // as dead code in non-test builds.
+    out.push_str("#[allow(dead_code)]\n");
     out.push_str("pub const PROXY_COMMAND_NAMES: &[&str] = &[\n");
     for name in &proxied {
         out.push_str(&format!("    \"{name}\",\n"));
     }
     out.push_str("];\n\n");
+    out.push_str("#[allow(dead_code)]\n");
     out.push_str("pub const NATIVE_COMMAND_NAMES: &[&str] = &[\n");
     for name in NATIVE_COMMANDS {
         out.push_str(&format!("    \"{name}\",\n"));
     }
     out.push_str("];\n\n");
+    out.push_str("#[allow(dead_code)]\n");
     out.push_str("pub const NATIVE_ONLY_COMMAND_NAMES: &[&str] = &[\n");
     for name in NATIVE_ONLY_COMMANDS {
         out.push_str(&format!("    \"{name}\",\n"));

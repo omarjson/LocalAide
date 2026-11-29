@@ -557,7 +557,9 @@ pub async fn window_popout(
 
 /// (Re)creates the main window with the options from tauri.conf.json:
 /// 1024x720, min 800x560, frameless. Used when macOS reopens the app
-/// after the main window was closed.
+/// after the main window was closed. macOS-only: the only caller is the
+/// dock-click reopen in lib.rs, which is itself cfg(target_os = "macos").
+#[cfg(target_os = "macos")]
 pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("main") {
         let _ = existing.show();
@@ -586,6 +588,7 @@ pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
 
 /// macOS dock-click reopen: the app is running with no visible main window.
 /// Re-show it, or rebuild it if it was closed.
+#[cfg(target_os = "macos")]
 pub fn reopen_main_window(app: &AppHandle) {
     if let Err(e) = create_main_window(app) {
         eprintln!("[localaide] {e}");
