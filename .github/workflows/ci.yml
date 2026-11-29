@@ -531,8 +531,13 @@ jobs:
           for name in node sidecar.mjs LICENSE; do
             find squashfs-root -name "$name" -type f | grep -q . || { echo "::error title=bundle::Missing in the AppImage: $name"; exit 1; }
           done
-          dpkg-deb -c "$deb" | grep -q "resources/node" || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
-          dpkg-deb -c "$deb" | grep -q "electron/sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
+          # Match by basename: the .deb lays resources out under
+          # /usr/lib/localaide/ without a "resources/" segment, so a
+          # "resources/node" pattern never matches even though node is
+          # inside (the 52.8 MB .deb proves it — the shell alone is ~12 MB).
+          dpkg-deb -c "$deb"
+          dpkg-deb -c "$deb" | grep -q "/node$" || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
+          dpkg-deb -c "$deb" | grep -q "sidecar.mjs" || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
           echo "AppImage and .deb both carry node and sidecar.mjs."
 
       - name: Upload Artifacts
