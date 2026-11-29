@@ -22,7 +22,8 @@ export type SettingsSectionId =
   | "sourcecontrol"
   | "goatbot"
   | "decisions"
-  | "scheduled";
+  | "scheduled"
+  | "codingagents";
 
 import type { ScreenId } from "./screens";
 

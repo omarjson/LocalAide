@@ -130,6 +130,17 @@ import type {
   VoiceCleanup,
   ShareStatus,
   ShareStarted,
+  ShareClient,
+  ShareClientIssued,
+  FleetState,
+  FleetMachine,
+  FleetMetrics,
+  HubNode,
+  AdmissionPolicy,
+  ConnectStatus,
+  HeadlessStatus,
+  DriverStatus,
+  AcpAgent,
   SessionHit,
   RunTarget,
   RunAnswer,
@@ -544,6 +555,94 @@ export class ApiClient {
     const channel = new Channel<DownloadProgressEvent>();
     channel.onmessage = onProgress;
     return invoke<ProgramStatus>("share_cloudflared_fetch", { channel });
+  }
+
+  // Slice 5: registered share clients with per-client scopes, fleet / hub /
+  // remote machines, Connect, headless tokens, coding-agent drivers.
+
+  async shareClients(): Promise<ShareClient[]> {
+    return invoke<ShareClient[]>("share_clients");
+  }
+
+  /** Issue a client token. The plain token comes back once — show it, then forget it. */
+  async shareClientIssue(req: { label: string; kind: "pairing" | "headless"; scopes: string[]; expires_at?: number | null }): Promise<ShareClientIssued> {
+    return invoke<ShareClientIssued>("share_client_issue", { req });
+  }
+
+  async shareClientRevoke(id: string): Promise<ShareClient[]> {
+    return invoke<ShareClient[]>("share_client_revoke", { id });
+  }
+
+  async shareClientScopes(id: string, scopes: string[]): Promise<ShareClient[]> {
+    return invoke<ShareClient[]>("share_client_scopes", { id, scopes });
+  }
+
+  async fleetGet(): Promise<FleetState> {
+    return invoke<FleetState>("fleet_get");
+  }
+
+  async fleetMachineSave(req: Partial<FleetMachine> & { label: string; kind: string }): Promise<FleetMachine> {
+    return invoke<FleetMachine>("fleet_machine_save", { req });
+  }
+
+  async fleetMachineRemove(id: string): Promise<FleetMachine[]> {
+    return invoke<FleetMachine[]>("fleet_machine_remove", { id });
+  }
+
+  async fleetMachineProbe(id: string): Promise<FleetMachine> {
+    return invoke<FleetMachine>("fleet_machine_probe", { id });
+  }
+
+  async fleetMachineMetrics(id: string): Promise<FleetMetrics> {
+    return invoke<FleetMetrics>("fleet_machine_metrics", { id });
+  }
+
+  async fleetMachineLaunch(id: string): Promise<{ ok: boolean; output: string; hint: string | null }> {
+    return invoke<{ ok: boolean; output: string; hint: string | null }>("fleet_machine_launch", { id });
+  }
+
+  async hubNodeSave(req: Partial<HubNode> & { label: string; base_url: string }): Promise<HubNode> {
+    return invoke<HubNode>("hub_node_save", { req });
+  }
+
+  async hubNodeRemove(id: string): Promise<HubNode[]> {
+    return invoke<HubNode[]>("hub_node_remove", { id });
+  }
+
+  async hubProxy(id: string, path = "/health"): Promise<{ ok: boolean; status: number | null; body: string | null; error?: string }> {
+    return invoke<{ ok: boolean; status: number | null; body: string | null; error?: string }>("hub_proxy", { id, path });
+  }
+
+  async admissionSet(req: AdmissionPolicy): Promise<AdmissionPolicy> {
+    return invoke<AdmissionPolicy>("admission_set", { req });
+  }
+
+  async connectStatus(): Promise<ConnectStatus> {
+    return invoke<ConnectStatus>("connect_status");
+  }
+
+  async headlessStatus(): Promise<HeadlessStatus> {
+    return invoke<HeadlessStatus>("headless_status");
+  }
+
+  async driversStatus(force = false): Promise<DriverStatus[]> {
+    return invoke<DriverStatus[]>("drivers_status", { force });
+  }
+
+  async driverProbe(id: string): Promise<DriverStatus | null> {
+    return invoke<DriverStatus | null>("driver_probe", { id });
+  }
+
+  async acpAgents(): Promise<AcpAgent[]> {
+    return invoke<AcpAgent[]>("acp_agents");
+  }
+
+  async acpAgentSave(req: Partial<AcpAgent> & { label: string; command: string }): Promise<AcpAgent> {
+    return invoke<AcpAgent>("acp_agent_save", { req });
+  }
+
+  async acpAgentRemove(id: string): Promise<AcpAgent[]> {
+    return invoke<AcpAgent[]>("acp_agent_remove", { id });
   }
 
   // Check my setup

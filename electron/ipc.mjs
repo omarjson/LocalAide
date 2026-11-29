@@ -48,6 +48,10 @@ import * as share from "./services/share.mjs";
 import * as backup from "./services/backup.mjs";
 import * as rerank from "./services/rerank.mjs";
 import * as slice4 from "./services/slice4.mjs";
+import * as slice5 from "./services/slice5.mjs";
+import * as drivers from "./services/drivers.mjs";
+import * as fleet from "./services/fleet.mjs";
+import * as headless from "./services/headless.mjs";
 import * as snapshots from "./services/snapshots.mjs";
 import { capabilities } from "./services/models.mjs";
 import { complete, buildBody } from "./services/stream.mjs";
@@ -1287,6 +1291,39 @@ const commands = {
   share_start: guard(async (args) => share.startShare({ tunnel: args.tunnel !== false, lan: args.lan === true })),
   share_stop: guard(async () => share.stopShare()),
   share_pair: guard(async () => share.pairInfo()),
+  // Slice 5: registered share clients with per-client scopes (the
+  // `share_clients` store; only token hashes are kept). Headless tokens
+  // are clients of kind "headless" — the headless auth control plane.
+  share_clients: guard(async () => share.listShareClients()),
+  share_client_issue: guard(async (args) => share.issueShareClient(args.req ?? {})),
+  share_client_revoke: guard(async (args) => share.revokeShareClient(String(args.id ?? ""))),
+  share_client_scopes: guard(async (args) => share.setShareClientScopes(String(args.id ?? ""), args.scopes ?? [])),
+
+  // Slice 5: fleet / hub / remote machines / Connect / headless.
+  fleet_get: guard(async () => fleet.fleetGet()),
+  fleet_machine_save: guard(async (args) => fleet.fleetMachineSave(args.req ?? {})),
+  fleet_machine_remove: guard(async (args) => fleet.fleetMachineRemove(String(args.id ?? ""))),
+  fleet_machine_probe: guard(async (args) => fleet.fleetMachineProbe(String(args.id ?? ""))),
+  fleet_machine_metrics: guard(async (args) => fleet.fleetMachineMetrics(String(args.id ?? ""))),
+  fleet_machine_launch: guard(async (args) => fleet.fleetMachineLaunch(String(args.id ?? ""))),
+  hub_node_save: guard(async (args) => fleet.hubNodeSave(args.req ?? {})),
+  hub_node_remove: guard(async (args) => fleet.hubNodeRemove(String(args.id ?? ""))),
+  hub_proxy: guard(async (args) => fleet.hubProxy(String(args.id ?? ""), String(args.path ?? "/health"))),
+  admission_set: guard(async (args) => {
+    const clean = slice5.normalizeAdmission(args.req ?? {}, loadConfig().network_admission ?? {});
+    updateConfig((c) => { c.network_admission = clean; });
+    return clean;
+  }),
+  connect_status: guard(async () => fleet.connectStatus()),
+  headless_status: guard(async () => headless.headlessStatus()),
+
+  // Slice 5: coding-agent provider drivers (detection + probing only; a
+  // driver with no CLI/account reports itself inert, never working).
+  drivers_status: guard(async (args) => drivers.driversStatus({ force: args.force === true })),
+  driver_probe: guard(async (args) => drivers.probeDriverById(String(args.id ?? ""))),
+  acp_agents: guard(async () => fleet.acpAgentsList()),
+  acp_agent_save: guard(async (args) => fleet.acpAgentSave(args.req ?? {})),
+  acp_agent_remove: guard(async (args) => fleet.acpAgentRemove(String(args.id ?? ""))),
   share_cloudflared_fetch: guard(async (args) =>
     share.fetchCloudflared((event) => {
       try {

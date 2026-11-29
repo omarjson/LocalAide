@@ -10,6 +10,9 @@
   import { formatGb } from "../lib/format";
   import { anyFilterOn, isLegacy, isUnavailable, matchesModel, NO_FILTERS, parseFilters, providerKey, providerList, providerModels, sectionOrder, shortName, splitLegacy, type PickerFilters } from "../lib/modelPicker";
   import { recentModels } from "../lib/recentModels";
+  import { api } from "../lib/api/client";
+  import { requestSettings } from "../lib/nav.svelte";
+  import type { DriverStatus } from "../lib/api/bindings";
   import { anyTraitSet, MAX_TOKENS_OPTIONS, NO_TRAITS, SERVICE_TIER_OPTIONS, TEMPERATURE_OPTIONS, maxTokensOptionId, serviceTierOptionId, temperatureOptionId, type ModelTraits } from "../lib/modelTraits";
   import type { ModelChoice, ModelChoices } from "../lib/api/bindings";
 
@@ -215,6 +218,7 @@
       // Refresh the model list for this workspace on open; the chat
       // re-reads the choices and reloads a stale provider's list.
       onOpen?.();
+      void loadDrivers();
       void tick().then(() => searchEl?.focus());
     } else {
       query = "";
@@ -262,6 +266,19 @@
   };
 
   const noModels = $derived(!!choices && choices.models.length === 0);
+
+  // Coding-agent drivers (slice 5): detected ones appear in the providers
+  // view with their status; undetected ones show as unavailable with the
+  // reason. A driver is never a pickable model — it has no chat backend —
+  // so its row opens Settings → Coding agents instead of selecting anything.
+  let drivers = $state<DriverStatus[] | null>(null);
+  const loadDrivers = async () => {
+    try {
+      drivers = await api.driversStatus();
+    } catch {
+      drivers = null;
+    }
+  };
   const chipLabel = $derived(busy ? "Loading…" : active ? active.name : noModels ? "Add a model" : "Choose a model");
   const fill = $derived(levels.length > 1 ? (level / (levels.length - 1)) * 100 : 0);
 
@@ -335,6 +352,18 @@
             </button>
           {/each}
         </div>
+        {#if drivers}
+          <div class="border-t border-ink-800 px-3 pb-1 pt-2 text-xs font-semibold text-ink-500">Coding agents</div>
+          <div class="p-1.5 pt-0" role="listbox" aria-label="Coding agents">
+            {#each drivers as d (d.id)}
+              <button type="button" role="option" aria-selected={false} aria-disabled={!d.available} disabled={!d.available} class="prov-row" title={d.available ? d.protocol : (d.reason ?? "Not installed.")} onclick={() => { open = false; requestSettings("codingagents"); }}>
+                <span class="prov-icon"><Icon name="code" class="h-3.5 w-3.5" /></span>
+                <span class="min-w-0 flex-1 truncate text-sm text-ink-100">{d.label}</span>
+                <span class="badge">{d.available ? (d.auth_status === "not-signed-in" ? "Not signed in" : "Detected") : "Not installed"}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
         <div class="border-t border-ink-800 p-1.5">
           {#if onManageProviders}
             <button type="button" class="prov-row" onclick={() => { open = false; onManageProviders?.(); }}>

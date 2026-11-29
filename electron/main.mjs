@@ -25,6 +25,7 @@ import { shutdownEmbeddingEngine } from "./services/embedding.mjs";
 import { shutdownShare } from "./services/share.mjs";
 import { shutdownRerankEngine } from "./services/rerank.mjs";
 import { refreshSnapshotShortcut } from "./services/snapshots.mjs";
+import { startHeadless, shutdownHeadless } from "./services/headless.mjs";
 import { applyUiScale } from "./services/assist.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -328,7 +329,7 @@ app.on("second-instance", () => {
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   ensureAppDir();
   openDb();
   log("info", "LocalAide started", `electron ${process.versions.electron}`);
@@ -371,6 +372,28 @@ app.whenReady().then(() => {
     if (typeof threadId !== "string" || !threadId.trim()) return;
     createPopoutWindow(threadId.trim());
   });
+
+  // Headless server mode (slice 5): `localaide --headless` runs the backend
+  // with no window — the share server is the API, scoped headless tokens
+  // (Settings → Fleet) authorize it. No splash, no menu, no shortcuts.
+  if (process.argv.includes("--headless")) {
+    try {
+      const started = await startHeadless({ tunnel: !process.argv.includes("--no-tunnel") });
+      log("info", "headless ready", started.share?.url ?? "");
+      // eslint-disable-next-line no-console
+      console.log(`LocalAide headless: ${started.share?.url ?? "share did not start"}`);
+      // eslint-disable-next-line no-console
+      console.log("Stop with Ctrl+C. Use a headless token (Settings → Fleet) to call it.");
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error(`LocalAide headless failed: ${e?.message ?? e}`);
+      app.quit();
+      return;
+    }
+    process.on("SIGINT", () => { shutdownHeadless(); app.quit(); });
+    process.on("SIGTERM", () => { shutdownHeadless(); app.quit(); });
+    return;
+  }
 
   buildAppMenu();
   nativeTheme.themeSource = "dark";

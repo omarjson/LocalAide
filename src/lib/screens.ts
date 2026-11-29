@@ -1,9 +1,9 @@
-// The single ordered list of app screens. The sidebar, Cmd/Ctrl+1..8, the
+// The single ordered list of app screens. The sidebar, Cmd/Ctrl+1..9, the
 // keyboard-help dialog, the command palette and the unit tests all read this
 // file, so the number shown next to a screen is always the screen that key
 // opens. Skills and Setup are separate: Skills is a switchable module with no
 // number, and Setup only exists during first run.
-export type ScreenId = "chat" | "search" | "memory" | "models" | "automations" | "usage" | "settings" | "browser";
+export type ScreenId = "chat" | "search" | "memory" | "models" | "automations" | "usage" | "settings" | "browser" | "fleet";
 
 export type ScreenIcon =
   | "chat"
@@ -13,6 +13,7 @@ export type ScreenIcon =
   | "automations"
   | "usage"
   | "settings"
+  | "server"
   | "sun"
   | "cloud"
   | "wrench"
@@ -39,6 +40,7 @@ export const SCREEN_REGISTRY: readonly ScreenDef[] = [
   { id: "usage", label: "Usage", icon: "usage", key: 6 },
   { id: "settings", label: "Settings", icon: "settings", key: 7 },
   { id: "browser", label: "Browser", icon: "globe", key: 8 },
+  { id: "fleet", label: "Fleet", icon: "server", key: 9 },
 ] as const;
 
 export const SCREEN_IDS: readonly ScreenId[] = SCREEN_REGISTRY.map((s) => s.id);
@@ -81,6 +83,7 @@ export const SETTINGS_GROUP_OF: Record<string, SettingsGroupId> = {
   archived: "general",
   online: "online",
   web: "online",
+  codingagents: "online",
   tools: "tools",
   goatbot: "tools",
   decisions: "tools",

@@ -18,6 +18,14 @@ import { listThreads, loadThread, saveThread } from "./threads.mjs";
 import { startChat, cancelJob, decideTool } from "./chat.mjs";
 import { engineStatus } from "./engine.mjs";
 import { runSelfTest } from "./selftest.mjs";
+import { updateConfig } from "../core/config.mjs";
+import {
+  cleanScopes,
+  clientScopesForRole,
+  normalizeShareClient,
+  scopeAllows,
+  shareClientPublic,
+} from "./slice5.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = fs.readFileSync(path.join(here, "..", "share", "page.html"), "utf8");
@@ -61,6 +69,67 @@ const bearer = (header) => {
   const match = /^bearer\s+(.+)$/i.exec(h);
   return match ? match[1].trim() : null;
 };
+
+// ---- Share clients: the `share_clients` store (slice 5) ---------------------
+// Registered clients with per-client scopes. A client token passes the gate
+// on its own (query, X-LocalAide-Token, or Bearer) and carries its scopes;
+// only its SHA-256 is stored, the plain token is shown once at issue time.
+// `kind: "headless"` tokens are the headless auth control plane; `pairing`
+// clients are issued from Settings → Share. Session pairing tokens keep
+// working exactly as before: viewer reads, remote reads + chats + writes.
+
+const clients = () => loadConfig().share_clients ?? [];
+const saveClients = (list) => updateConfig((c) => { c.share_clients = list; });
+
+const tokenHashHex = (token) => sha256(String(token ?? "")).toString("hex");
+
+/** The registered client a token belongs to (live, unrevoked, unexpired), or null. */
+export function findShareClient(token) {
+  const t = String(token ?? "").trim();
+  if (t.length !== 48 || !/^[0-9a-fA-F]+$/.test(t)) return null;
+  const hash = tokenHashHex(t);
+  const found = clients().find((c) => c.token_hash === hash && !c.revoked);
+  if (!found) return null;
+  if (found.expires_at && found.expires_at <= nowSecs()) return null;
+  return found;
+}
+
+export function listShareClients() {
+  return clients().map(shareClientPublic);
+}
+
+/** Issue a client token. Returns the public record plus the plain token, shown once. */
+export function issueShareClient(input) {
+  const plain = randomToken();
+  const clean = normalizeShareClient(isObj(input) ? input : {});
+  // The hash always comes from the fresh token above — a caller must never
+  // supply one.
+  clean.token_hash = tokenHashHex(plain);
+  saveClients([...clients(), clean]);
+  return { ...shareClientPublic(clean), token: plain };
+}
+
+export function revokeShareClient(id) {
+  const list = clients().map((c) => (c.id === id ? { ...c, revoked: true } : c));
+  saveClients(list);
+  return list.map(shareClientPublic);
+}
+
+export function setShareClientScopes(id, scopes) {
+  const clean = cleanScopes(scopes, ["read"]);
+  const list = clients().map((c) => (c.id === id ? { ...c, scopes: clean } : c));
+  saveClients(list);
+  return list.map(shareClientPublic);
+}
+
+/** Refresh last_seen, at most once an hour, so reads do not rewrite config. */
+function touchClientSeen(client) {
+  if (client.last_seen_at && nowSecs() - client.last_seen_at < 3600) return;
+  const stamp = nowSecs();
+  saveClients(clients().map((c) => (c.id === client.id ? { ...c, last_seen_at: stamp } : c)));
+}
+
+const isObj = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 // ---- Pairing (pairing.rs) -------------------------------------------------
 
@@ -107,9 +176,11 @@ export function pairCodeFrom(token) {
 
 /** The QR for text, as a compact SVG with quiet zones. */
 export async function qrSvg(text) {
-  const { QRCode } = await import("qrcode");
-  // One-module border: the SVG sits on a card with its own padding.
-  return QRCode.toString(text, {
+  // `qrcode` is CommonJS: its API is the module namespace itself, there is
+  // no `QRCode` named export — destructuring it made every share start
+  // throw here. (Second half of the slice-5 share-start fix.)
+  const qrcode = await import("qrcode");
+  return qrcode.toString(text, {
     type: "svg",
     errorCorrectionLevel: "M",
     margin: 2,
@@ -286,10 +357,17 @@ async function handle(req, res, shared, state) {
     return;
   }
 
-  // Every other request needs the one-time pairing token: ?token= or the
-  // X-LocalAide-Token header, checked against the in-memory hash.
+  // Every other request needs a token: a registered client token (query,
+  // X-LocalAide-Token, or Bearer) passes the gate on its own with its
+  // scopes; otherwise the session's one-time pairing token passes, and the
+  // Bearer viewer/remote token refines what it may do per endpoint.
   const presented = tokenFromQuery(url) ?? req.headers["x-localaide-token"] ?? "";
-  if (!pairingMatches(shared.pairingHash, presented)) {
+  const bearerToken = bearer(req.headers.authorization);
+  const clientToken = presented && findShareClient(presented) ? presented : bearerToken;
+  const client = clientToken ? findShareClient(clientToken) : null;
+  if (client) {
+    touchClientSeen(client);
+  } else if (!pairingMatches(shared.pairingHash, presented)) {
     stats.refused += 1;
     noteFailure();
     errorRes(res, 401, "This server needs its one-time pairing token. Open the pairing link shown on your computer.");
@@ -316,13 +394,17 @@ async function handle(req, res, shared, state) {
 
   // The confirmation code for the token in the request.
   if (method === "GET" && urlPath === "/api/pair-code") {
-    const token = bearer(req.headers.authorization);
-    const role = token ? shared.tokens.check(token) : null;
-    if (role) {
-      jsonRes(res, { code: pairCodeFrom(token), role });
+    if (client) {
+      jsonRes(res, { code: pairCodeFrom(clientToken), role: "client", scopes: client.scopes });
     } else {
-      stats.refused += 1;
-      errorRes(res, 401, "This link needs its token.");
+      const token = bearerToken;
+      const role = token ? shared.tokens.check(token) : null;
+      if (role) {
+        jsonRes(res, { code: pairCodeFrom(token), role });
+      } else {
+        stats.refused += 1;
+        errorRes(res, 401, "This link needs its token.");
+      }
     }
     return;
   }
@@ -332,28 +414,30 @@ async function handle(req, res, shared, state) {
     errorRes(res, 429, "Too many refused requests. Try again in a minute.");
     return;
   }
-  const token = bearer(req.headers.authorization);
-  const role = token ? shared.tokens.check(token) : null;
-  if (!role) {
-    stats.refused += 1;
-    noteFailure();
-    errorRes(res, 401, "This link needs its token. Open the full link you were given.");
-    return;
-  }
+  // Without a client token, the Bearer token decides the role: remote links
+  // read + chat + write, viewer links read. A pairing-only request reads.
+  const bearerRole = bearerToken ? shared.tokens.check(bearerToken) : null;
+  const scopes = client ? client.scopes : bearerRole ? clientScopesForRole(bearerRole) : ["read"];
   stats.requests += 1;
   stats.lastSeen = nowSecs();
-  const remote = role === "remote";
-  const needsRemote = () => errorRes(res, 403, "This link can only view. Ask for a Remote user link to chat.");
+  const needsScope = (endpoint) => {
+    if (scopeAllows(scopes, endpoint)) return false;
+    errorRes(res, 403, "This link does not have that permission. Ask the owner for a link with the right scope.");
+    return true;
+  };
 
   if (method === "GET" && urlPath === "/api/me") {
-    jsonRes(res, { role, version: appVersion(), model: currentModel() });
+    if (needsScope("me")) return;
+    jsonRes(res, { role: client ? "client" : (bearerRole ?? "viewer"), version: appVersion(), model: currentModel() });
     return;
   }
   if (method === "GET" && urlPath === "/api/threads") {
+    if (needsScope("threads_read")) return;
     jsonRes(res, listThreads());
     return;
   }
   if (method === "GET" && urlPath.startsWith("/api/threads/")) {
+    if (needsScope("threads_read")) return;
     const id = urlPath.slice("/api/threads/".length);
     try {
       jsonRes(res, loadThread(id));
@@ -363,7 +447,7 @@ async function handle(req, res, shared, state) {
     return;
   }
   if (method === "POST" && urlPath.startsWith("/api/threads/")) {
-    if (!remote) return needsRemote();
+    if (needsScope("threads_write")) return;
     try {
       const body = await readBody(req);
       saveThread({
@@ -380,7 +464,7 @@ async function handle(req, res, shared, state) {
     return;
   }
   if (method === "POST" && urlPath === "/api/chat") {
-    if (!remote) return needsRemote();
+    if (needsScope("chat")) return;
     try {
       const body = await readBody(req);
       // The link chats with the app's current model; it cannot pick another.
@@ -403,7 +487,7 @@ async function handle(req, res, shared, state) {
     return;
   }
   if (method === "POST" && urlPath === "/api/decide") {
-    if (!remote) return needsRemote();
+    if (needsScope("chat")) return;
     try {
       const body = await readBody(req);
       const approvalId = String(body.approval_id ?? "");
@@ -424,7 +508,7 @@ async function handle(req, res, shared, state) {
     return;
   }
   if (method === "POST" && urlPath === "/api/cancel") {
-    if (!remote) return needsRemote();
+    if (needsScope("chat")) return;
     try {
       const body = await readBody(req);
       const job = String(body.job_id ?? "");
@@ -440,7 +524,7 @@ async function handle(req, res, shared, state) {
     return;
   }
   if (method === "POST" && urlPath === "/api/selftest") {
-    if (!remote) return needsRemote();
+    if (needsScope("chat")) return;
     res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", ...secureFields() });
     const report = await runSelfTest((step) => {
       if (!state.stopping) res.write(`${JSON.stringify({ type: "step", payload: step })}\n`);
@@ -486,10 +570,13 @@ export async function startShare({ tunnel = true, lan = false } = {}) {
   }
   const tokens = makeTokens();
   const pairingToken = randomToken();
-  const pairingHash = pairingHash(pairingToken);
+  // Not `pairingHash = pairingHash(...)`: the local would shadow the
+  // module-level hash function and throw a TDZ ReferenceError, so sharing
+  // could never start. (Found by slice 5's end-to-end share test.)
+  const pairingTokenHash = pairingHash(pairingToken);
   const shared = {
     tokens,
-    pairingHash,
+    pairingHash: pairingTokenHash,
     channelId: Math.floor(Math.random() * 1e9),
     onFrame: null,
     jobDone: null,

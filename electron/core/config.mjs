@@ -52,6 +52,14 @@ const DEFAULTS = {
   goatbot: { enabled: false, model: null, status_message: "", alert_on_mention: true, alert_on_error: true },
   decision_inbox: { notify_on_question: true, notify_on_deadline: true, route_to: "chat", quiet_hours: false, quiet_start: "22:00", quiet_end: "08:00" },
   onboarding: { telemetry_consent: null, memory_sharing: "local-only" },
+  // Slice 5: fleet / hub / share-client registries. New keys only; every
+  // existing field name is untouched. share_clients holds only SHA-256
+  // hashes of tokens (plain tokens are shown once at issue time).
+  share_clients: [],
+  fleet_machines: [],
+  hub_nodes: [],
+  network_admission: { mode: "open", hosts: [] },
+  acp_agents: [],
   engine: { accel: "", gpu_layers: null, threads: null, flash_attn: null, mmap: null, mlock: false, cache_type_k: null, cache_type_v: null, parallel: null, batch_size: null, rope_freq_scale: null, extra_args: "" },
 };
 

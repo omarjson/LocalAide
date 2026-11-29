@@ -47,6 +47,8 @@ export const SETTINGS_INDEX: SettingsSearchItem[] = [
   { id: "scheduled-tasks", title: "Scheduled tasks", keywords: "scheduled tasks automations prompt run schedule daily hourly", section: "scheduled" },
   // Online providers
   { id: "add-provider", title: "Add a provider", keywords: "provider add cloud openai kilo remote key", section: "online" },
+  { id: "coding-agents", title: "Coding agents", keywords: "coding agents claude codex cursor pi grok muse fx devin antigravity acp cli driver", section: "codingagents" },
+  { id: "custom-acp-agents", title: "Custom ACP agents", keywords: "custom acp agent register command args models", section: "codingagents" },
   { id: "cloud-models", title: "Chat can use online models", keywords: "online allowed cloud models switch", section: "online" },
   // Tools and MCP
   { id: "mcp-servers", title: "MCP servers", keywords: "mcp tools servers commands allow deny permissions", section: "tools" },
@@ -58,6 +60,7 @@ export const SETTINGS_INDEX: SettingsSearchItem[] = [
   { id: "voice", title: "Voice", keywords: "voice speech microphone dictation speak talk listen tts stt whisper", section: "voice" },
   // Share
   { id: "share", title: "Share my assistant", keywords: "share link token invite friend publish assistant tunnel", section: "share" },
+  { id: "share-clients", title: "Authorized clients", keywords: "authorized clients tokens scopes permissions revoke read chat write", section: "share" },
   // Integrations
   { id: "integrations", title: "Integrations", keywords: "integrations opencode bridge connect ide agent browser computer use", section: "integrations" },
   // Privacy & files

@@ -48,6 +48,7 @@
   import GoatBotSettings from "../components/GoatBotSettings.svelte";
   import DecisionInboxSettings from "../components/DecisionInboxSettings.svelte";
   import ScheduledTasksSettings from "../components/ScheduledTasksSettings.svelte";
+  import CodingAgentsSettings from "../components/CodingAgentsSettings.svelte";
   import CustomThemeEditor from "../components/CustomThemeEditor.svelte";
   import OnboardingChoices from "../components/OnboardingChoices.svelte";
   import { SETTINGS_GROUPS, SETTINGS_GROUP_OF, type SettingsGroupId } from "../lib/screens";
@@ -83,13 +84,14 @@
     action: () => void | Promise<void>;
   };
 
-  const allSections: { id: SettingsSection; label: string; icon: "sun" | "cloud" | "globe" | "lock" | "database" | "file" | "info" | "plug" | "flask" | "wrench" | "mic" | "link" | "camera" | "archive" | "bot" | "inbox" | "git" | "folder" | "calendar" }[] = [
+  const allSections: { id: SettingsSection; label: string; icon: "sun" | "cloud" | "globe" | "lock" | "database" | "file" | "info" | "plug" | "flask" | "wrench" | "mic" | "link" | "camera" | "archive" | "bot" | "inbox" | "git" | "folder" | "calendar" | "code" }[] = [
     { id: "general", label: "General", icon: "sun" },
     { id: "beta", label: "Beta", icon: "flask" },
     { id: "snapshots", label: "Snapshots", icon: "camera" },
     { id: "projects", label: "Projects", icon: "folder" },
     { id: "archived", label: "Archived threads", icon: "archive" },
     { id: "online", label: "Online providers", icon: "cloud" },
+    { id: "codingagents", label: "Coding agents", icon: "code" },
     { id: "tools", label: "Tools and MCP", icon: "wrench" },
     { id: "web", label: "Web search", icon: "globe" },
     { id: "voice", label: "Voice", icon: "mic" },
@@ -131,6 +133,7 @@
     projects: "project folder defaults model effort system prompt scope",
     archived: "archived threads restore delete archive hidden",
     online: "provider cloud api key openai kilo remote internet service",
+    codingagents: "coding agents claude codex cursor pi grok muse fx devin antigravity acp cli driver",
     tools: "mcp tools servers commands allow deny permissions integrations opencode plan autonomous agent mode approval timer countdown auto-accept terminal",
     web: "web search internet duckduckgo brave results",
     voice: "voice speech microphone dictation speak talk listen tts stt whisper",
@@ -1138,6 +1141,8 @@ let flagsFetching = $state(false);
         <DecisionInboxSettings />
       {:else if activeTab === "scheduled"}
         <ScheduledTasksSettings />
+      {:else if activeTab === "codingagents"}
+        <CodingAgentsSettings />
       {:else if activeTab === "online"}
         <div>
           <h2 class="text-xl font-semibold text-ink-50">Online providers</h2>

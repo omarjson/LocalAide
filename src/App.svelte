@@ -40,6 +40,7 @@
   import SettingsScreen from "./screens/SettingsScreen.svelte";
   import SearchScreen from "./screens/SearchScreen.svelte";
   import UsageScreen from "./screens/UsageScreen.svelte";
+  import FleetScreen from "./screens/FleetScreen.svelte";
   import AutomationsScreen from "./screens/AutomationsScreen.svelte";
   import SidebarChats from "./components/SidebarChats.svelte";
   import SidebarActivity from "./components/SidebarActivity.svelte";
@@ -597,10 +598,10 @@
         runShortcut(command.id);
         return;
       }
-      // Screen numbers (Mod+1..8) come from the screen registry, not the
+      // Screen numbers (Mod+1..9) come from the screen registry, not the
       // table, so the number shown next to a screen is always the key
       // that opens it.
-      if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key)) {
+      if ((e.metaKey || e.ctrlKey) && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const target = screenForKey(Number(e.key));
         if (target && navVisible(target.id)) navigate(target.id);
@@ -823,6 +824,8 @@
         <AutomationsScreen />
       {:else if screen === "usage"}
         <UsageScreen />
+      {:else if screen === "fleet"}
+        <FleetScreen />
       {:else if screen === "settings"}
         <SettingsScreen onSectionChange={() => { if (canvasEl) canvasEl.scrollTop = 0; }} />
       {/if}
@@ -985,7 +988,7 @@
         <div class="space-y-2.5 text-sm">
           <div class="flex justify-between items-center"><span class="text-ink-400">Command palette</span><kbd class="kbd">{mod}K</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">New conversation</span><kbd class="kbd">{mod}N</kbd></div>
-          <div class="flex justify-between items-center"><span class="text-ink-400">Switch screens ({SCREEN_REGISTRY.map((s) => `${s.key}: ${s.label}`).join(", ")})</span><kbd class="kbd">{mod}1 – {mod}8</kbd></div>
+          <div class="flex justify-between items-center"><span class="text-ink-400">Switch screens ({SCREEN_REGISTRY.map((s) => `${s.key}: ${s.label}`).join(", ")})</span><kbd class="kbd">{mod}1 – {mod}9</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Sidebar activity view</span><kbd class="kbd">{mod}Alt+U</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Reopen the last closed tab</span><kbd class="kbd">{mod}Shift+T</kbd></div>
           <div class="flex justify-between items-center"><span class="text-ink-400">Go back / forward</span><span class="flex gap-1"><kbd class="kbd">{mod}[</kbd><kbd class="kbd">{mod}]</kbd></span></div>

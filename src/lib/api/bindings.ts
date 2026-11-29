@@ -1412,6 +1412,137 @@ export interface ShareStatus {
   refused: number;
   last_seen: number | null;
   cloudflared: ProgramStatus;
+  /** Registered (non-revoked) share clients, slice 5. */
+  clients?: number;
+}
+
+/** One registered share client (slice 5). The plain token is never stored. */
+export interface ShareClient {
+  id: string;
+  label: string;
+  kind: "pairing" | "headless";
+  scopes: string[];
+  created_at: number;
+  expires_at: number | null;
+  last_seen_at: number | null;
+  revoked: boolean;
+}
+
+/** A freshly issued client: the public record plus the token, shown once. */
+export interface ShareClientIssued extends ShareClient {
+  token: string;
+}
+
+export type ClientScope = "read" | "chat" | "write" | "terminal" | "filesystem";
+
+/** Fleet (slice 5): this machine, enrolled machines, hub nodes, admission. */
+export interface FleetMachine {
+  id: string;
+  kind: "local" | "remote" | "cloud" | "node";
+  label: string;
+  host: string | null;
+  port: number;
+  user: string | null;
+  ephemeral: boolean;
+  launch_command: string | null;
+  status: "unknown" | "online" | "offline" | "unreachable" | "admission-denied";
+  last_probe_at: number | null;
+  last_error: string | null;
+  metrics: FleetMetrics | null;
+}
+
+export interface FleetMetrics {
+  load1: number | null;
+  load5: number | null;
+  load15: number | null;
+  mem_total_mb: number | null;
+  mem_used_mb: number | null;
+  heat?: string;
+}
+
+export interface LocalMachine {
+  kind: "local";
+  label: string;
+  host: null;
+  platform: string;
+  arch: string;
+  cpus: number;
+  mem_total: number;
+  mem_free: number;
+  uptime_secs: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  heat: "cool" | "warm" | "hot" | "critical";
+  threads: number;
+  engine: { loaded: boolean; model: string | null; port: number | null; context: number | null; started_at: number | null };
+  share: ShareStatus;
+  version: string;
+}
+
+export interface HubNode {
+  id: string;
+  label: string;
+  base_url: string;
+  scopes: string[];
+  status: "unknown" | "online" | "offline";
+  last_seen_at: number | null;
+  last_error: string | null;
+}
+
+export interface AdmissionPolicy {
+  mode: "open" | "allow-listed";
+  hosts: { pattern: string; allowed: boolean; scopes: string[] }[];
+}
+
+export interface FleetState {
+  local: LocalMachine;
+  machines: FleetMachine[];
+  nodes: HubNode[];
+  admission: AdmissionPolicy;
+  acp_agents: AcpAgent[];
+}
+
+/** GOAT Connect equivalent (slice 5): the share tunnel + pairing, linked. */
+export interface ConnectStatus {
+  linked: boolean;
+  url: string | null;
+  reachable: boolean | null;
+  checked_at: number | null;
+  requests: number;
+}
+
+export interface HeadlessStatus {
+  headless: boolean;
+  locked: boolean;
+  nonce: string;
+  share: ShareStatus;
+}
+
+/** One coding-agent provider driver (slice 5). */
+export interface DriverStatus {
+  id: string;
+  label: string;
+  kind: "cli" | "acp" | "sdk" | "cloud-cli";
+  binary: string | null;
+  protocol: string;
+  auth: string;
+  available: boolean;
+  version: string | null;
+  auth_status: "signed-in" | "not-signed-in" | "unknown";
+  models: string[];
+  models_note: string;
+  reason: string | null;
+}
+
+/** A user-registered custom ACP agent (slice 5). */
+export interface AcpAgent {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  models: string[];
+  env: Record<string, string>;
 }
 
 export interface PairInfo {

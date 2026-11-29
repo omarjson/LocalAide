@@ -11,7 +11,7 @@
   import { refreshShare, setShare, share } from "../lib/share.svelte";
   import { beta, loadBeta } from "../lib/beta.svelte";
   import { requestSettings } from "../lib/nav.svelte";
-  import type { PairInfo, ShareStarted } from "../lib/api/bindings";
+  import type { PairInfo, ShareClient, ShareStarted } from "../lib/api/bindings";
 
   let links = $state<ShareStarted | null>(null);
   let lan = $state(false);
@@ -21,12 +21,65 @@
   let error = $state<string | null>(null);
   let copied = $state<string | null>(null);
 
+  // Authorized clients (slice 5): registered tokens with per-client scopes.
+  let clients = $state<ShareClient[]>([]);
+  let newLabel = $state("");
+  let newScopes = $state<string[]>(["read"]);
+  let issuedToken = $state<string | null>(null);
+  let issuedLabel = $state<string | null>(null);
+  let clientsBusy = $state(false);
+  const CLIENT_SCOPES = ["read", "chat", "write", "terminal", "filesystem"] as const;
+
+  const loadClients = async () => {
+    try {
+      clients = await api.shareClients();
+    } catch {
+      clients = [];
+    }
+  };
+
+  const issueClient = async () => {
+    error = null;
+    issuedToken = null;
+    clientsBusy = true;
+    try {
+      const issued = await api.shareClientIssue({ label: newLabel || "New client", kind: "pairing", scopes: newScopes });
+      issuedToken = issued.token;
+      issuedLabel = issued.label;
+      newLabel = "";
+      clients = await api.shareClients();
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    } finally {
+      clientsBusy = false;
+    }
+  };
+
+  const revokeClient = async (c: ShareClient) => {
+    try {
+      clients = await api.shareClientRevoke(c.id);
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    }
+  };
+
+  const toggleScope = async (c: ShareClient, scope: string, on: boolean) => {
+    const next = on ? [...c.scopes, scope] : c.scopes.filter((s) => s !== scope);
+    if (next.length === 0) return;
+    try {
+      clients = await api.shareClientScopes(c.id, next);
+    } catch (e: unknown) {
+      error = errorMessage(e);
+    }
+  };
+
   onMount(() => {
     void refreshShare();
     if (!beta.loaded) void loadBeta();
     // The QR and pairing code are cheap and local; refresh whenever this
     // screen opens, so a session started elsewhere still shows them.
     void loadPair();
+    void loadClients();
   });
 
   const loadPair = async () => {
@@ -194,6 +247,69 @@
       {:else}
         <span class="text-sm text-emerald-300">On — coming next slice</span>
       {/if}
+    </div>
+  </div>
+
+  <!-- Authorized clients (slice 5): registered tokens with per-client scopes. -->
+  <div class="mt-6 rounded-xl border border-ink-700 bg-ink-900 p-4" id="setting-share-clients">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="perm-icon"><Icon name="users" class="h-4 w-4" /></span>
+      <div class="min-w-0 flex-1">
+        <p class="font-semibold text-ink-50">Authorized clients</p>
+        <p class="text-[13px] leading-5 text-ink-400">Long-lived tokens with their own scopes — for a phone or a script that keeps coming back. Read sees conversations, Chat sends messages and answers approvals, Write saves conversations. Terminal and Filesystem have no share endpoint yet, so they grant nothing today.</p>
+      </div>
+    </div>
+    {#if issuedToken}
+      <div class="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+        <p class="text-sm font-medium text-amber-200">Token for “{issuedLabel}” — copy it now, it will not be shown again.</p>
+        <p class="mt-1 break-all font-mono text-xs text-amber-100">{issuedToken}</p>
+        <div class="mt-2 flex gap-2">
+          <Button variant="secondary" onclick={() => void copy("Client token", issuedToken ?? "")}>{copied === "Client token" ? "Copied" : "Copy"}</Button>
+          <Button variant="subtle" onclick={() => { issuedToken = null; issuedLabel = null; }}>I saved it</Button>
+        </div>
+      </div>
+    {/if}
+    {#if clients.filter((c) => c.kind === "pairing").length > 0}
+      <ul class="mt-3 space-y-2">
+        {#each clients.filter((c) => c.kind === "pairing") as c (c.id)}
+          <li class="rounded-lg border border-ink-800 p-3">
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+              <span class="font-medium text-ink-100">{c.label}</span>
+              <span class="text-xs text-ink-500">{c.revoked ? "revoked" : c.last_seen_at ? `last seen ${new Date(c.last_seen_at * 1000).toLocaleDateString()}` : "never used"}</span>
+              {#if !c.revoked}
+                <button type="button" class="ml-auto text-xs text-ink-400 underline" onclick={() => void revokeClient(c)}>Revoke</button>
+              {/if}
+            </div>
+            {#if !c.revoked}
+              <div class="mt-2 flex flex-wrap gap-2">
+                {#each CLIENT_SCOPES as s (s)}
+                  <label class="flex items-center gap-1 text-xs text-ink-200">
+                    <input type="checkbox" checked={c.scopes.includes(s)} onchange={(e) => void toggleScope(c, s, e.currentTarget.checked)} />
+                    {s}
+                  </label>
+                {/each}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <div class="mt-3 flex flex-wrap items-end gap-2">
+      <label class="min-w-0 flex-1 text-xs text-ink-400">Label
+        <input bind:value={newLabel} class="mt-1 w-full rounded-lg border border-ink-700 bg-transparent px-2.5 py-1.5 text-sm text-ink-100" placeholder="My phone" />
+      </label>
+      <fieldset class="text-xs text-ink-400">
+        <legend>Scopes</legend>
+        <span class="mt-1 flex flex-wrap gap-2">
+          {#each CLIENT_SCOPES as s (s)}
+            <label class="flex items-center gap-1 text-ink-200">
+              <input type="checkbox" checked={newScopes.includes(s)} onchange={(e) => { newScopes = e.currentTarget.checked ? [...newScopes, s] : newScopes.filter((x) => x !== s); }} />
+              {s}
+            </label>
+          {/each}
+        </span>
+      </fieldset>
+      <Button variant="primary" disabled={clientsBusy || newScopes.length === 0} onclick={() => void issueClient()}>Issue client token</Button>
     </div>
   </div>
 

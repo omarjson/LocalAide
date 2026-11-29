@@ -36,6 +36,7 @@ test("every existing Settings section still belongs to a group", () => {
     "general", "voice", "share", "beta", "snapshots", "projects", "archived",
     "online", "web", "tools", "goatbot", "decisions", "scheduled",
     "integrations", "sourcecontrol", "privacy", "backups", "activity", "developer", "about",
+    "codingagents",
   ];
   assert.deepEqual(Object.keys(SETTINGS_GROUP_OF).sort(), [...SECTIONS].sort());
   assert.deepEqual(
@@ -43,7 +44,7 @@ test("every existing Settings section still belongs to a group", () => {
     {
       general: "general", voice: "general", share: "general",
       beta: "general", snapshots: "general", projects: "general", archived: "general",
-      online: "online", web: "online",
+      online: "online", web: "online", codingagents: "online",
       tools: "tools", goatbot: "tools", decisions: "tools", scheduled: "tools",
       integrations: "integrations", sourcecontrol: "integrations",
       privacy: "privacy", backups: "privacy",

@@ -93,6 +93,8 @@ const LEGACY_NAMES: string[] = [
   // Slice 4: camera (snapshots), archive (archived threads), bot (GoatBot),
   // inbox (decision inbox), git (source control).
   "camera", "archive", "bot", "inbox", "git",
+  // Slice 5: server (fleet).
+  "server",
 ];
 
 test("icon registry keeps every legacy IconName, exactly once", () => {
