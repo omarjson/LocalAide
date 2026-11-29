@@ -27,7 +27,7 @@ export type SettingsSectionId =
 
 import type { ScreenId } from "./screens";
 
-export const screenRequest = $state<{ screen: ScreenId | "skills" | "bots" | null; tick: number }>({ screen: null, tick: 0 });
+export const screenRequest = $state<{ screen: ScreenId | "skills" | "bots" | "pullrequests" | "decisions" | null; tick: number }>({ screen: null, tick: 0 });
 
 export const settingsRequest = $state<{ section: SettingsSectionId | null; checkUpdates: boolean; tick: number }>({
   section: null,

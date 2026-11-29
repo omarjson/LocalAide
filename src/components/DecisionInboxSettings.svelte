@@ -1,13 +1,14 @@
 <script lang="ts">
   // Settings → Decision inbox: routing and notification prefs for the
-  // agent's questions (recommendation + deadline). The inbox itself lands
-  // in the next slice — these prefs are stored now so it can read them.
+  // agent's questions (recommendation + deadline). The inbox itself lives
+  // on the Decision inbox screen, and reads exactly these prefs.
   import { onMount } from "svelte";
   import ErrorBanner from "./ErrorBanner.svelte";
   import SettingsGroup from "./SettingsGroup.svelte";
   import SettingsRow from "./SettingsRow.svelte";
   import Switch from "./Switch.svelte";
   import { api, errorMessage } from "../lib/api/client";
+  import { screenRequest } from "../lib/nav.svelte";
   import type { DecisionInboxSettings } from "../lib/api/bindings";
 
   let settings = $state<DecisionInboxSettings | null>(null);
@@ -39,7 +40,7 @@
 
 <div>
   <h2 class="text-xl font-semibold text-ink-50">Decision inbox</h2>
-  <p class="mt-1 text-sm text-ink-400">Where the agent's questions go, and when they may interrupt you. The inbox itself arrives with the next slice.</p>
+  <p class="mt-1 text-sm text-ink-400">Where the agent's questions go, and when they may interrupt you. The inbox itself lives on the <button type="button" class="underline decoration-ink-600 underline-offset-2" onclick={() => { screenRequest.screen = "decisions"; screenRequest.tick += 1; }}>Decision inbox screen</button>, and reads these prefs.</p>
   {#if error}<div class="mt-4"><ErrorBanner message={error} onDismiss={() => error = null} /></div>{/if}
   {#if notice}<p class="mt-4 rounded-lg border border-ink-700 bg-ink-800/60 p-3 text-sm text-ink-200" role="status">{notice}</p>{/if}
 

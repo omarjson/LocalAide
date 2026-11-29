@@ -291,6 +291,16 @@ function migrate(database) {
     title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
     at INTEGER NOT NULL DEFAULT 0
   )`);
+  // Slice 8: decision inbox — stored questions, durable decisions and
+  // handoffs. Live tool approvals are not stored; they live in chat.mjs.
+  database.exec(`CREATE TABLE IF NOT EXISTS decision_items (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'decision', title TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '', options TEXT NOT NULL DEFAULT '[]',
+    thread_id TEXT, parent_thread_id TEXT, source TEXT, routed_to TEXT,
+    status TEXT NOT NULL DEFAULT 'pending', answer TEXT,
+    deadline_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0, answered_at INTEGER
+  )`);
+  database.exec("CREATE INDEX IF NOT EXISTS decision_items_status ON decision_items(status, created_at DESC)");
 }
 
 export const closeDb = () => {

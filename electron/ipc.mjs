@@ -18,7 +18,7 @@ import { all, get, run } from "./core/db.mjs";
 import { appDir, workspaceDir, backupDir, dbPath, customModelsPath, modelsDir, catalogCachePath } from "./core/paths.mjs";
 import * as downloads from "./services/download.mjs";
 
-import { startChat, cancelJob, steerJob, decideTool, summarize as summarizeText } from "./services/chat.mjs";
+import { startChat, cancelJob, steerJob, decideTool, summarize as summarizeText, listPendingApprovals } from "./services/chat.mjs";
 import { loadEngine, unloadEngine, engineStatus, engineInfo, validatedEngineConfig, setEngineConfig, localEndpoint } from "./services/engine.mjs";
 import { ensureThread } from "./services/threads.mjs";
 import { listThreads, loadThread, saveThread, deleteThread, exportThread, fileStem } from "./services/threads.mjs";
@@ -48,6 +48,9 @@ import * as share from "./services/share.mjs";
 import * as backup from "./services/backup.mjs";
 import * as rerank from "./services/rerank.mjs";
 import * as slice4 from "./services/slice4.mjs";
+import * as slice8 from "./services/slice8.mjs";
+import * as sourceControl from "./services/sourceControl.mjs";
+import * as decisionInbox from "./services/decisionInbox.mjs";
 import * as slice5 from "./services/slice5.mjs";
 import * as slice6 from "./services/slice6.mjs";
 import * as providerUpdates from "./services/providerUpdates.mjs";
@@ -1388,6 +1391,51 @@ const commands = {
   guest_links: guard(async () => share.listGuestLinks()),
   guest_link_create: guard(async (args) => share.createGuestLink(String(args.thread_id ?? ""), String(args.label ?? ""))),
   guest_link_revoke: guard(async (args) => share.revokeGuestLink(String(args.id ?? ""))),
+
+  // Slice 8: source control — hosts come from `source_control.hosts`
+  // (slice 4); the token is only ever sent to that host's own API.
+  sc_hosts: guard(async () => (loadConfig().source_control?.hosts ?? []).map((h) => sourceControl.hostPublic(h))),
+  sc_test: guard(async (args) => sourceControl.scTest(String(args.host_id ?? ""))),
+  sc_repos: guard(async (args) => sourceControl.scRepos(String(args.host_id ?? ""))),
+  sc_discover: guard(async (args) => sourceControl.scDiscover(String(args.folder ?? ""))),
+  sc_prs: guard(async (args) => sourceControl.scPrs(String(args.host_id ?? ""), args.repo ?? {}, String(args.state ?? "open"))),
+  sc_pr_detail: guard(async (args) => sourceControl.scPrDetail(String(args.host_id ?? ""), args.repo ?? {}, args.number)),
+  sc_pr_checks: guard(async (args) => sourceControl.scPrChecks(String(args.host_id ?? ""), args.repo ?? {}, args.number)),
+  sc_pr_create: guard(async (args) => sourceControl.scPrCreate(String(args.host_id ?? ""), args.repo ?? {}, args.pr ?? {})),
+  sc_repo_create: guard(async (args) => sourceControl.scRepoCreate(String(args.host_id ?? ""), args.repo ?? {})),
+  sc_pr_checkout: guard(async (args) => sourceControl.scPrCheckout(String(args.host_id ?? ""), args.repo ?? {}, args.number, String(args.folder ?? ""))),
+  sc_pr_review: guard(async (args) => sourceControl.scPrReview(String(args.host_id ?? ""), args.repo ?? {}, args.number, args.review ?? {})),
+  sc_pr_comment: guard(async (args) => sourceControl.scPrComment(String(args.host_id ?? ""), args.repo ?? {}, args.number, args.comment ?? {})),
+  sc_pr_merge: guard(async (args) => sourceControl.scPrMerge(String(args.host_id ?? ""), args.repo ?? {}, args.number, args.merge ?? {})),
+  sc_pr_action: guard(async (args) => sourceControl.scPrAction(String(args.host_id ?? ""), args.repo ?? {}, args.number, String(args.action ?? ""))),
+  sc_pr_labels: guard(async (args) => sourceControl.scPrLabels(String(args.host_id ?? ""), args.repo ?? {}, args.number)),
+  sc_pr_set_labels: guard(async (args) => sourceControl.scPrSetLabels(String(args.host_id ?? ""), args.repo ?? {}, args.number, args.labels ?? [])),
+  sc_pr_reviewers: guard(async (args) => sourceControl.scPrReviewers(String(args.host_id ?? ""), args.repo ?? {}, args.number)),
+  sc_pr_set_reviewers: guard(async (args) => sourceControl.scPrSetReviewers(String(args.host_id ?? ""), args.repo ?? {}, args.number, args.reviewers ?? [])),
+  sc_stack: guard(async (args) => sourceControl.scStack(String(args.host_id ?? ""), args.repo ?? {}, args.number)),
+  sc_stack_rebase: guard(async (args) => sourceControl.scStackRebase(String(args.folder ?? ""), args.branches ?? [])),
+
+  // Slice 8: decision inbox — live tool approvals (from chat.mjs) merged
+  // with the stored questions, durable decisions and handoffs.
+  decision_list: guard(async () => {
+    const prefs = slice4.normalizeDecisionInbox(loadConfig().decision_inbox ?? {});
+    return {
+      approvals: listPendingApprovals(),
+      items: decisionInbox.listDecisionItems(),
+      prefs,
+      quiet_now: slice8.isQuietNow(prefs),
+    };
+  }),
+  decision_answer: guard(async (args) => {
+    if (args.approval_id) {
+      const ok = decideTool(String(args.approval_id), String(args.decision ?? "deny"));
+      return { ok, kind: "approval" };
+    }
+    const item = decisionInbox.answerDecisionItem(String(args.id ?? ""), String(args.answer ?? ""));
+    return { ok: true, kind: item.kind, item };
+  }),
+  decision_create: guard(async (args) => decisionInbox.createDecisionItem(args.item ?? {})),
+  decision_clear_answered: guard(async () => decisionInbox.clearAnsweredDecisions()),
 
   // Slice 5: fleet / hub / remote machines / Connect / headless.
   fleet_get: guard(async () => fleet.fleetGet()),

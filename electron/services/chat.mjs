@@ -14,6 +14,7 @@ import { recordUsage } from "./usage.mjs";
 import { appendMessage, ensureThread, readThread } from "./threads.mjs";
 import { memoryContextDetail } from "./memory.mjs";
 import { subagentStart, subagentStep, subagentFinish } from "./subagents.mjs";
+import { createDecisionItem } from "./decisionInbox.mjs";
 import { modeOf, composeSystemPrompt, composeCompactSystemPrompt, toolGuidance } from "./modes.mjs";
 import { learnSkill } from "./skills.mjs";
 import { specsForChat, runChatTool } from "./mcp.mjs";
@@ -38,10 +39,22 @@ export const steerJob = (jobId, text) => {
 /** Approval decisions the UI sent back, keyed by approval id. */
 const approvals = new Map();
 
+/**
+ * What each live approval is asking, for the decision inbox (slice 8).
+ * The inbox merges these with the stored decision_items at read time, so
+ * an approval answered there resolves the same waiting turn.
+ */
+const pendingApprovals = new Map();
+
+export function listPendingApprovals() {
+  return [...pendingApprovals.values()].sort((a, b) => a.created_at - b.created_at);
+}
+
 export function decideTool(approvalId, decision) {
   const pending = approvals.get(approvalId);
   if (!pending) return false;
   approvals.delete(approvalId);
+  pendingApprovals.delete(approvalId);
   pending.resolve(String(decision ?? "deny"));
   return true;
 }
@@ -51,16 +64,28 @@ export function decideTool(approvalId, decision) {
  * approval_timers countdown: a terminal command runs, or a plan accepts,
  * after that long unless the user declines first. Nothing waits forever.
  */
-function askApproval(emit, { id, title, detail, preview, timer = 0 }) {
+function askApproval(emit, { id, title, detail, preview, timer = 0, threadId = null }) {
   return new Promise((resolve) => {
     const approvalId = crypto.randomUUID();
     approvals.set(approvalId, { resolve });
+    pendingApprovals.set(approvalId, {
+      approval_id: approvalId,
+      id,
+      title,
+      detail,
+      preview: String(preview ?? "").slice(0, 600),
+      thread_id: threadId,
+      created_at: Math.floor(Date.now() / 1000),
+    });
     emit({
       type: "tool_approval",
       payload: { approval_id: approvalId, id, title, detail, preview },
     });
     const finish = (decision) => {
-      if (approvals.delete(approvalId)) resolve(decision);
+      if (approvals.delete(approvalId)) {
+        pendingApprovals.delete(approvalId);
+        resolve(decision);
+      }
     };
     if (timer > 0) {
       setTimeout(() => finish("approve"), Math.min(600, Math.round(timer)) * 1000);
@@ -474,6 +499,22 @@ async function runChat(req, { job, emit, controller }) {
               })),
             },
           });
+          // The question also waits in the decision inbox (slice 8), where
+          // it can be answered away from the chat. Answering there appends
+          // the answer to this thread; the turn already moved on, so the
+          // model sees it next turn. A store failure never breaks the turn.
+          try {
+            createDecisionItem({
+              kind: "user_input",
+              title: String(first.question ?? "A question from the chat").slice(0, 200),
+              detail: questions.map((q) => `${q.header ? `${q.header}: ` : ""}${q.question ?? ""}`).join("\n").slice(0, 2000),
+              options: (first.options ?? []).map((o) => String(o?.label ?? o ?? "")).filter(Boolean),
+              thread_id: req.thread_id ?? null,
+              source: "ask_user",
+            });
+          } catch (e) {
+            log("warn", "decision inbox: could not record an ask_user question", String(e?.message ?? e));
+          }
         }
         messages.push({ role: "tool", tool_call_id: call.id, content: "The question is shown to the user." });
         continue;
@@ -517,6 +558,7 @@ async function runChat(req, { job, emit, controller }) {
           detail: String(args.path ?? args.command ?? args.query ?? ""),
           preview: call.arguments.slice(0, 600),
           timer: typeof approval === "object" ? approval.timer : 0,
+          threadId: req.thread_id ?? null,
         });
       }
 

@@ -43,6 +43,8 @@
   import FleetScreen from "./screens/FleetScreen.svelte";
   import AutomationsScreen from "./screens/AutomationsScreen.svelte";
   import BotScreen from "./screens/BotScreen.svelte";
+  import SourceControlScreen from "./screens/SourceControlScreen.svelte";
+  import DecisionInboxScreen from "./screens/DecisionInboxScreen.svelte";
   import SidebarChats from "./components/SidebarChats.svelte";
   import SidebarActivity from "./components/SidebarActivity.svelte";
   import BrowserScreen from "./screens/BrowserScreen.svelte";
@@ -55,8 +57,8 @@
   import { applyScale, nudgeScale } from "./lib/scale.svelte";
   import type { EngineDownloadEvent, SessionHit, UpdateCheckResponse } from "./lib/api/bindings";
 
-  type Screen = ScreenId | "setup" | "skills" | "bots";
-  type NavId = ScreenId | "skills" | "bots";
+  type Screen = ScreenId | "setup" | "skills" | "bots" | "pullrequests" | "decisions";
+  type NavId = ScreenId | "skills" | "bots" | "pullrequests" | "decisions";
   const activeFlags = $derived(activeEffectFlags());
 
   // Null until startup decides: returning users with a downloaded model go
@@ -406,6 +408,8 @@
     })),
     { id: "skills", label: "Skills", icon: "skills", group: "Go to", run: () => navigate("skills") },
     { id: "bots", label: "Bots", icon: "bot", group: "Go to", run: () => navigate("bots") },
+    { id: "pullrequests", label: "Source control", icon: "git", group: "Go to", run: () => navigate("pullrequests") },
+    { id: "decisions", label: "Decision inbox", icon: "inbox", group: "Go to", run: () => navigate("decisions") },
     { id: "new-chat", label: "New chat", hint: `${mod}N`, icon: "plus", group: "Actions", run: () => { if (navigate("chat")) newChat(chats.activeFolder); } },
     { id: "sidebar", label: "Collapse or expand the sidebar", hint: `${mod}B`, icon: "sidebar", group: "Actions", run: toggleSidebar },
     { id: "activity", label: "Sidebar activity view", hint: `${mod}Alt+U`, icon: "bell", group: "Actions", run: toggleActivity },
@@ -740,6 +744,8 @@
       {/each}
       {#if navVisible("skills")}{@render navItem("skills", "Skills", "skills")}{/if}
       {#if navVisible("bots")}{@render navItem("bots", "Bots", "bot")}{/if}
+      {#if navVisible("pullrequests")}{@render navItem("pullrequests", "Source control", "git")}{/if}
+      {#if navVisible("decisions")}{@render navItem("decisions", "Decisions", "inbox")}{/if}
       {#if showLabels && screen !== "setup"}
         <div class="mt-2 border-t border-ink-800">
           {#if activityView}
@@ -823,6 +829,10 @@
         <SkillsScreen />
       {:else if screen === "bots"}
         <BotScreen />
+      {:else if screen === "pullrequests"}
+        <SourceControlScreen />
+      {:else if screen === "decisions"}
+        <DecisionInboxScreen />
       {:else if screen === "models"}
         <ModelManagerScreen />
       {:else if screen === "automations"}

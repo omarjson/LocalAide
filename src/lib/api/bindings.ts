@@ -611,12 +611,23 @@ export interface SourceControlSettings {
   hosts: SourceControlHost[];
 }
 
+export interface SlackBinding {
+  id: string;
+  channel_id: string;
+  channel_name: string | null;
+  bot_id: string;
+  enabled: boolean;
+  /** Live Slack delivery is off until a Slack app + bot token exists. */
+  live: boolean;
+}
+
 export interface GoatBotSettings {
   enabled: boolean;
   model: string | null;
   status_message: string;
   alert_on_mention: boolean;
   alert_on_error: boolean;
+  slack_bindings: SlackBinding[];
 }
 
 export interface DecisionInboxSettings {
@@ -632,6 +643,147 @@ export interface OnboardingChoices {
   /** null = not yet seen; "acknowledged" = read that nothing is collected. */
   telemetry_consent: string | null;
   memory_sharing: "local-only" | "off";
+}
+
+// Slice 8: source control + decision inbox.
+
+/** A saved host, as the backend reports it — the token never comes back. */
+export interface SourceControlHostPublic {
+  id: string;
+  provider: string;
+  label: string;
+  base_url: string | null;
+  username: string | null;
+  has_token: boolean;
+  supported: boolean;
+  ops: string[];
+  note: string | null;
+}
+
+export interface SourceControlHostStatus extends SourceControlHostPublic {
+  ok: boolean;
+  who?: string | null;
+  error?: string | null;
+  checked_at: number;
+}
+
+export interface SourceControlRepo {
+  id: string;
+  owner: string;
+  repo: string;
+  full_name: string;
+  description: string | null;
+  private: boolean;
+  url: string | null;
+  default_branch: string | null;
+}
+
+export interface RepoRef {
+  owner: string;
+  repo: string;
+}
+
+export interface PrCheckItem {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  url: string | null;
+}
+
+export interface PrChecks {
+  state: "none" | "passed" | "failed" | "pending";
+  total: number;
+  passed: number;
+  failed: number;
+  pending: number;
+  items: PrCheckItem[];
+}
+
+export interface PullRequest {
+  provider: string;
+  host_id: string;
+  number: number;
+  id: string;
+  title: string;
+  body: string;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  author: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  head: { ref: string; sha: string };
+  base: { ref: string; sha: string };
+  url: string | null;
+  labels: string[];
+  reviewers: string[];
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
+}
+
+export interface PrFile {
+  filename: string;
+  status: string | null;
+  additions: number | null;
+  deletions: number | null;
+  patch: string | null;
+}
+
+export interface PullRequestDetail extends PullRequest {
+  files: PrFile[];
+  checks: PrChecks;
+  comments_count?: number;
+  review_comments_count?: number;
+  mergeable?: boolean | null;
+}
+
+export interface RemoteIdentity {
+  host: string;
+  owner: string;
+  repo: string;
+}
+
+export interface DiscoveredRepo {
+  folder: string;
+  branch: string | null;
+  remotes: { name: string; url: string; identity: RemoteIdentity | null }[];
+  identity: RemoteIdentity | null;
+  provider_guess: string | null;
+}
+
+/** A live tool approval waiting in chat.mjs (slice 8 inbox, kind approval). */
+export interface PendingApproval {
+  approval_id: string;
+  id: string;
+  title: string;
+  detail: string;
+  preview: string;
+  thread_id: string | null;
+  created_at: number;
+}
+
+export interface DecisionItem {
+  id: string;
+  kind: "approval" | "user_input" | "decision" | "handoff";
+  title: string;
+  detail: string;
+  options: string[];
+  thread_id: string | null;
+  parent_thread_id: string | null;
+  source: string | null;
+  routed_to: "parent" | "person" | null;
+  status: "pending" | "answered";
+  answer: string | null;
+  deadline_at: number | null;
+  created_at: number;
+  answered_at: number | null;
+}
+
+export interface DecisionList {
+  approvals: PendingApproval[];
+  items: DecisionItem[];
+  prefs: DecisionInboxSettings;
+  quiet_now: boolean;
 }
 
 export interface ArtCraftPreset {

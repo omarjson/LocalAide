@@ -1,9 +1,9 @@
 <script lang="ts">
   // Settings → Source control: host accounts for GitHub, GitLab, Bitbucket,
-  // Azure DevOps, Forgejo and GitCafe. This page only stores the accounts —
-  // the hosts themselves, pull requests and reviews land in the next slice,
-  // which reads exactly this config. Nothing here makes a network call, and
-  // nothing here claims a host is connected.
+  // Azure DevOps, Forgejo, GitCafe and Cursor. The accounts are stored
+  // here; the Source control screen connects them (test), lists their
+  // repositories and pull requests, and runs reviews and merges. Nothing
+  // here makes a network call, and nothing here claims a host is connected.
   import { onMount } from "svelte";
   import Button from "./Button.svelte";
   import ErrorBanner from "./ErrorBanner.svelte";
@@ -11,6 +11,7 @@
   import SettingsRow from "./SettingsRow.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import { api, errorMessage } from "../lib/api/client";
+  import { screenRequest } from "../lib/nav.svelte";
   import type { SourceControlHost, SourceControlSettings } from "../lib/api/bindings";
 
   const PROVIDERS = [
@@ -20,6 +21,7 @@
     { value: "azure", label: "Azure DevOps", placeholder: "https://dev.azure.com/your-org" },
     { value: "forgejo", label: "Forgejo", placeholder: "https://your-forgejo-instance" },
     { value: "gitcafe", label: "GitCafe", placeholder: "https://git.cafe" },
+    { value: "cursor-origin", label: "Cursor", placeholder: "No public API — local checkout only" },
   ];
 
   let settings = $state<SourceControlSettings | null>(null);
@@ -93,7 +95,7 @@
       ? settings.hosts.map((h) => (h.id === editingId ? host : h))
       : [...settings.hosts, host];
     if (await saveAll({ hosts })) {
-      notice = editingId ? `“${host.label}” saved.` : `“${host.label}” added. It will be used when source control lands.`;
+      notice = editingId ? `“${host.label}” saved.` : `“${host.label}” added. Test it from the Source control screen.`;
       showForm = false;
     }
   };
@@ -108,7 +110,7 @@
 
 <div>
   <h2 class="text-xl font-semibold text-ink-50">Source control</h2>
-  <p class="mt-1 text-sm text-ink-400">Host accounts for pull requests and reviews. They are stored here; connecting them and listing pull requests comes next.</p>
+  <p class="mt-1 text-sm text-ink-400">Host accounts for pull requests and reviews. They are stored here; the <button type="button" class="underline decoration-ink-600 underline-offset-2" onclick={() => { screenRequest.screen = "pullrequests"; screenRequest.tick += 1; }}>Source control screen</button> connects them, lists repositories and pull requests, and runs reviews and merges.</p>
   {#if error}<div class="mt-4"><ErrorBanner message={error} onDismiss={() => error = null} /></div>{/if}
   {#if notice}<p class="mt-4 rounded-lg border border-ink-700 bg-ink-800/60 p-3 text-sm text-ink-200" role="status">{notice}</p>{/if}
 
@@ -127,7 +129,7 @@
             <SettingsRow icon="git" title={host.label} description={`${providerLabel(host.provider)}${host.username ? ` · ${host.username}` : ""}${host.base_url ? ` · ${host.base_url}` : ""}`}>
               {#snippet control()}
                 <span class="flex items-center gap-2">
-                  <StatusBadge label="Stored, not connected" tone="idle" />
+                  <StatusBadge label={host.token ? "Token saved" : "No token"} tone={host.token ? "ok" : "idle"} />
                   <Button variant="secondary" onclick={() => openEdit(host)}>Edit</Button>
                   <Button variant="danger" disabled={busy} onclick={() => void removeHost(host)}>Remove</Button>
                 </span>
@@ -165,7 +167,7 @@
             <input type="password" bind:value={token} autocomplete="off" placeholder={editingId ? "Keep the saved token" : "Personal access token (optional for now)"} class="mt-1 h-10 w-full rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-edge" />
           </label>
         </div>
-        <p class="mt-2 text-sm text-ink-400">The token is stored with your other keys on this computer. It is not tested here — the connection check comes with the source-control work.</p>
+        <p class="mt-2 text-sm text-ink-400">The token is stored with your other keys on this computer. It is only sent to that host's own API, and only when you test the host or open its pull requests. GitCafe and Cursor have no public API LocalAide can call, so they stay local-checkout only.</p>
         <div class="mt-4 flex flex-wrap justify-end gap-2">
           <Button variant="subtle" onclick={() => (showForm = false)}>Cancel</Button>
           <Button variant="primary" disabled={busy || !label.trim()} onclick={() => void saveHost()}>{busy ? "Saving…" : "Save host"}</Button>
@@ -173,5 +175,5 @@
       </div>
     {/if}
   </div>
-  <p class="mt-6 text-sm text-ink-500">Commit and review text settings arrive with the pull-request work — there is nothing to configure for them until a host is connected.</p>
+  <p class="mt-6 text-sm text-ink-500">GitHub is fully wired (repos, pull requests, reviews, merges, labels, reviewers, checks, stacks). GitLab, Bitbucket, Forgejo and Azure DevOps cover repos and pull requests where their public API allows — the Source control screen says per host what is not wired.</p>
 </div>

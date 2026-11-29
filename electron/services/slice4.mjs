@@ -99,12 +99,12 @@ export function validThemeValue(value, customThemes = []) {
   return null;
 }
 
-export const SOURCE_CONTROL_PROVIDERS = ["github", "gitlab", "bitbucket", "azure", "forgejo", "gitcafe"];
+export const SOURCE_CONTROL_PROVIDERS = ["github", "gitlab", "bitbucket", "azure", "forgejo", "gitcafe", "cursor-origin"];
 
 /** One source-control host account. Stored only — slice 8 connects them. */
 export function validateSourceControlHost(input) {
   if (!isObj(input)) bad("A host needs a provider and a label.");
-  if (!SOURCE_CONTROL_PROVIDERS.includes(input.provider)) bad("Pick a host: GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo or GitCafe.");
+  if (!SOURCE_CONTROL_PROVIDERS.includes(input.provider)) bad("Pick a host: GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, GitCafe or Cursor.");
   const label = cleanStr(input.label, 80);
   if (!label) bad("Give the host a label (up to 80 characters).");
   const baseUrl = input.base_url === undefined || input.base_url === null || input.base_url === ""
@@ -129,7 +129,9 @@ export function normalizeSourceControl(input, current = {}) {
   return { hosts: hosts.map((h) => validateSourceControlHost(h)) };
 }
 
-/** GoatBot settings. The bot itself lands in slice 6; this is its stored config. */
+/** GoatBot settings. The bot itself lands in slice 6; this is its stored config.
+ *  Slack bindings (slice 8) name a channel + a bot; live delivery stays off
+ *  until a Slack app + bot token exists, so `live` is always false here. */
 export function normalizeGoatBot(input, current = {}) {
   const next = isObj(input) ? input : {};
   const model = next.model === undefined ? (current.model ?? null) : next.model;
@@ -138,12 +140,34 @@ export function normalizeGoatBot(input, current = {}) {
   }
   const status = next.status_message === undefined ? (current.status_message ?? "") : next.status_message;
   if (typeof status !== "string" || status.length > 140) bad("The bot status fits in 140 characters.");
+  const slack = next.slack_bindings === undefined
+    ? (current.slack_bindings ?? [])
+    : next.slack_bindings;
+  if (!Array.isArray(slack) || slack.length > 50) bad("Keep at most 50 Slack bindings.");
+  const slackBindings = slack.map((b) => {
+    if (!isObj(b)) bad("A Slack binding needs a channel and a bot.");
+    const channelId = cleanStr(b.channel_id, 64);
+    if (!channelId || !/^[A-Za-z0-9_-]{1,64}$/.test(channelId)) bad("The Slack channel id looks like C0123456789 (letters, digits, _ and -).");
+    const botId = cleanStr(b.bot_id, 80);
+    if (!botId) bad("Pick the bot this channel talks to.");
+    return {
+      id: typeof b.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.id)
+        ? b.id
+        : `slack_${Date.now().toString(36)}${Math.floor(Math.random() * 0xffff).toString(16)}`,
+      channel_id: channelId,
+      channel_name: cleanStr(b.channel_name, 80),
+      bot_id: botId,
+      enabled: boolOf(b.enabled, true),
+      live: false,
+    };
+  });
   return {
     enabled: boolOf(next.enabled, current.enabled ?? false),
     model: model === null ? null : model.trim(),
     status_message: status,
     alert_on_mention: boolOf(next.alert_on_mention, current.alert_on_mention ?? true),
     alert_on_error: boolOf(next.alert_on_error, current.alert_on_error ?? true),
+    slack_bindings: slackBindings,
   };
 }
 

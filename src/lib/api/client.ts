@@ -126,6 +126,16 @@ import type {
   SnapshotCapture,
   CustomTheme,
   SourceControlSettings,
+  SourceControlHostPublic,
+  SourceControlHostStatus,
+  SourceControlRepo,
+  RepoRef,
+  PrChecks,
+  PullRequest,
+  PullRequestDetail,
+  DiscoveredRepo,
+  DecisionItem,
+  DecisionList,
   GoatBotSettings,
   DecisionInboxSettings,
   OnboardingChoices,
@@ -1245,6 +1255,108 @@ export class ApiClient {
 
   async setDecisionInbox(settings: Partial<DecisionInboxSettings>): Promise<DecisionInboxSettings> {
     return invoke<DecisionInboxSettings>("decision_inbox_set", { settings });
+  }
+
+  // Slice 8: source control (GitHub-first) + decision inbox.
+
+  async scHosts(): Promise<SourceControlHostPublic[]> {
+    return invoke<SourceControlHostPublic[]>("sc_hosts");
+  }
+
+  async scTest(hostId: string): Promise<SourceControlHostStatus> {
+    return invoke<SourceControlHostStatus>("sc_test", { host_id: hostId });
+  }
+
+  async scRepos(hostId: string): Promise<SourceControlRepo[]> {
+    return invoke<SourceControlRepo[]>("sc_repos", { host_id: hostId });
+  }
+
+  async scDiscover(folder: string): Promise<DiscoveredRepo> {
+    return invoke<DiscoveredRepo>("sc_discover", { folder });
+  }
+
+  async scPrs(hostId: string, repo: RepoRef, state: string): Promise<PullRequest[]> {
+    return invoke<PullRequest[]>("sc_prs", { host_id: hostId, repo, state });
+  }
+
+  async scPrDetail(hostId: string, repo: RepoRef, number: number): Promise<PullRequestDetail> {
+    return invoke<PullRequestDetail>("sc_pr_detail", { host_id: hostId, repo, number });
+  }
+
+  async scPrChecks(hostId: string, repo: RepoRef, number: number): Promise<PrChecks> {
+    return invoke<PrChecks>("sc_pr_checks", { host_id: hostId, repo, number });
+  }
+
+  async scPrCreate(hostId: string, repo: RepoRef, pr: { title: string; body: string; head: string; base: string }): Promise<PullRequest> {
+    return invoke<PullRequest>("sc_pr_create", { host_id: hostId, repo, pr });
+  }
+
+  async scRepoCreate(hostId: string, repo: { name: string; description: string; private: boolean }): Promise<SourceControlRepo> {
+    return invoke<SourceControlRepo>("sc_repo_create", { host_id: hostId, repo });
+  }
+
+  async scPrCheckout(hostId: string, repo: RepoRef, number: number, folder: string): Promise<{ branch: string; folder: string; number: number; title: string }> {
+    return invoke<{ branch: string; folder: string; number: number; title: string }>("sc_pr_checkout", { host_id: hostId, repo, number, folder });
+  }
+
+  async scPrReview(hostId: string, repo: RepoRef, number: number, review: { event: string; body: string }): Promise<{ id: string; state: string; body: string }> {
+    return invoke<{ id: string; state: string; body: string }>("sc_pr_review", { host_id: hostId, repo, number, review });
+  }
+
+  async scPrComment(hostId: string, repo: RepoRef, number: number, comment: { body: string; path: string; line: number }): Promise<{ id: string; path: string; line: number; url: string | null }> {
+    return invoke<{ id: string; path: string; line: number; url: string | null }>("sc_pr_comment", { host_id: hostId, repo, number, comment });
+  }
+
+  async scPrMerge(hostId: string, repo: RepoRef, number: number, merge: { method?: string }): Promise<{ merged: boolean; message: string }> {
+    return invoke<{ merged: boolean; message: string }>("sc_pr_merge", { host_id: hostId, repo, number, merge });
+  }
+
+  async scPrAction(hostId: string, repo: RepoRef, number: number, action: string): Promise<{ ok: boolean; message: string }> {
+    return invoke<{ ok: boolean; message: string }>("sc_pr_action", { host_id: hostId, repo, number, action });
+  }
+
+  async scPrLabels(hostId: string, repo: RepoRef, number: number): Promise<{ name: string; color: string | null }[]> {
+    return invoke<{ name: string; color: string | null }[]>("sc_pr_labels", { host_id: hostId, repo, number });
+  }
+
+  async scPrSetLabels(hostId: string, repo: RepoRef, number: number, labels: string[]): Promise<string[]> {
+    return invoke<string[]>("sc_pr_set_labels", { host_id: hostId, repo, number, labels });
+  }
+
+  async scPrReviewers(hostId: string, repo: RepoRef, number: number): Promise<{ login: string; avatar: string | null }[]> {
+    return invoke<{ login: string; avatar: string | null }[]>("sc_pr_reviewers", { host_id: hostId, repo, number });
+  }
+
+  async scPrSetReviewers(hostId: string, repo: RepoRef, number: number, reviewers: string[]): Promise<string[]> {
+    return invoke<string[]>("sc_pr_set_reviewers", { host_id: hostId, repo, number, reviewers });
+  }
+
+  async scStack(hostId: string, repo: RepoRef, number: number): Promise<{ stack: PullRequest[]; note: string | null }> {
+    return invoke<{ stack: PullRequest[]; note: string | null }>("sc_stack", { host_id: hostId, repo, number });
+  }
+
+  async scStackRebase(folder: string, branches: { branch: string; base: string }[]): Promise<{ branch: string; base: string; ok: boolean; message: string }[]> {
+    return invoke<{ branch: string; base: string; ok: boolean; message: string }[]>("sc_stack_rebase", { folder, branches });
+  }
+
+  async decisionList(): Promise<DecisionList> {
+    return invoke<DecisionList>("decision_list");
+  }
+
+  async decisionAnswerApproval(approvalId: string, decision: "approve" | "deny"): Promise<{ ok: boolean; kind: string }> {
+    return invoke<{ ok: boolean; kind: string }>("decision_answer", { approval_id: approvalId, decision });
+  }
+
+  async decisionAnswer(id: string, answer: string): Promise<{ ok: boolean; kind: string; item: DecisionItem }> {
+    return invoke<{ ok: boolean; kind: string; item: DecisionItem }>("decision_answer", { id, answer });
+  }
+
+  async decisionCreate(item: { kind: string; title: string; detail?: string; options?: string[]; thread_id?: string | null; parent_thread_id?: string | null; source?: string | null; routed_to?: string | null; deadline_at?: number | null }): Promise<DecisionItem> {
+    return invoke<DecisionItem>("decision_create", { item });
+  }
+
+  async decisionClearAnswered(): Promise<DecisionItem[]> {
+    return invoke<DecisionItem[]>("decision_clear_answered");
   }
 
   async getOnboarding(): Promise<OnboardingChoices> {
