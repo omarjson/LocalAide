@@ -779,6 +779,23 @@ fn build_app_menu(app: &AppHandle<tauri::Wry>) -> tauri::Result<tauri::menu::Men
     let file = file.build()?;
     menu = menu.item(&file);
 
+    // Edit: without it macOS has no Cmd+C / V / X / A / Z at all, because
+    // those shortcuts are carried by the predefined items of this menu, not by
+    // the webview. Undo and Redo are unsupported on Windows and Linux, so they
+    // are macOS-only there; the rest work everywhere.
+    let mut edit = SubmenuBuilder::new(app, "Edit");
+    if cfg!(target_os = "macos") {
+        edit = edit.undo().redo().separator();
+    }
+    let edit = edit
+        .cut()
+        .copy()
+        .paste()
+        .separator()
+        .select_all()
+        .build()?;
+    menu = menu.item(&edit);
+
     let view = SubmenuBuilder::new(app, "View")
         .item(&action(
             "menu:sidebar.toggle",
