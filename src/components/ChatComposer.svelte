@@ -37,6 +37,8 @@
   interface Props {
     run: ChatRunState;
     railOpen: boolean;
+    /** Width of the open side rail in px, so the composer clears it. */
+    railWidth?: number;
     chatWidth: string;
     userScrolledUp: boolean;
     chatError: string | null;
@@ -146,6 +148,7 @@
   let {
     run,
     railOpen,
+    railWidth = 288,
     chatWidth,
     userScrolledUp,
     chatError = $bindable(),
@@ -242,7 +245,7 @@
   }: Props = $props();
 </script>
 
-<div class={`shrink-0 bg-gradient-to-t from-ink-900 via-ink-900 to-ink-900/0 px-3 pb-3 pt-2 transition-[padding] duration-200 md:px-6 ${railOpen ? "lg:pr-[19.5rem]" : ""}`}>
+<div style={railOpen ? `--rail-w:${railWidth}px` : undefined} class={`shrink-0 bg-gradient-to-t from-ink-900 via-ink-900 to-ink-900/0 px-3 pb-3 pt-2 transition-[padding] duration-200 md:px-6 ${railOpen ? "lg:pr-[calc(var(--rail-w)+1.5rem)]" : ""}`}>
   <div class={`relative mx-auto ${chatWidth}`}>
     {#if userScrolledUp}
       <button

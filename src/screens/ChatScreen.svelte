@@ -6,6 +6,7 @@
   import { api, errorMessage } from "../lib/api/client";
   import { addQuestion, addSubagentStep, appendReasoning, appendText, effortLabel, finishTool, partsForSaving, setSkillChange, setTodos, setToolStatus, settleParts, startTool, textOf } from "../lib/chatParts";
   import PanelRail from "../components/PanelRail.svelte";
+  import { loadWidth, saveWidth } from "../lib/resize";
   import { chats, loadThreads as loadSavedChats, openChat } from "../lib/chats.svelte";
   import { dur, motion } from "../lib/motion";
   import { chatModes, dev, flag, moduleOn } from "../lib/dev.svelte";
@@ -156,7 +157,9 @@
   const chatWidth = $derived(
     // Comfortable is GOAT's reading measure: 42rem. Wider is for tables and
     // long code, Full for side-by-side work.
-    chatWidthChoice === "cozy" ? "max-w-2xl" : chatWidthChoice === "wide" ? "max-w-5xl" : "max-w-none",
+    // Both measures are fluid: they follow the window, clamped so lines
+    // never get too short or too long.
+    chatWidthChoice === "cozy" ? "max-w-[min(100%,clamp(36rem,68vw,56rem))]" : chatWidthChoice === "wide" ? "max-w-[min(100%,clamp(48rem,88vw,96rem))]" : "max-w-none",
   );
 
   // Follow answers while streaming: keep the newest text in view unless you
@@ -367,6 +370,11 @@
       return true;
     }
   })());
+  // The rail's width: drag its left edge. Remembered across restarts.
+  const RAIL_WIDTH_KEY = "localaide-rail-width";
+  const RAIL_MIN = 240;
+  const RAIL_MAX = 520;
+  let railWidth = $state(loadWidth(RAIL_WIDTH_KEY, 288, RAIL_MIN, RAIL_MAX));
   const toggleRail = () => {
     railOpen = !railOpen;
     try {
@@ -2291,6 +2299,11 @@
       onSkill={skillFromRail}
       onCompact={() => handleSlashCommand("compact")}
       onClose={toggleRail}
+      width={railWidth}
+      minWidth={RAIL_MIN}
+      maxWidth={RAIL_MAX}
+      onResize={(w) => (railWidth = w)}
+      onResizeEnd={(w) => saveWidth(RAIL_WIDTH_KEY, w)}
     />
   {/if}
 
@@ -2325,7 +2338,7 @@
        a live region, so tokens are not read out one by one. -->
   <p class="sr-only" aria-live="polite">{liveStatus}</p>
 
-  <div bind:this={scrollEl} onscroll={handleScroll} role="region" aria-label="Conversation" class={`relative min-h-0 flex-1 overflow-y-auto ${railOpen ? "lg:pr-72" : ""}`}>
+  <div bind:this={scrollEl} onscroll={handleScroll} role="region" aria-label="Conversation" style={railOpen ? `--rail-w:${railWidth}px` : undefined} class={`relative min-h-0 flex-1 overflow-y-auto ${railOpen ? "lg:pr-[var(--rail-w)]" : ""}`}>
     {#if messages.length === 0}
       <ChatEmptyState
         {chatWidth}
@@ -2470,6 +2483,7 @@
   <ChatComposer
     {run}
     {railOpen}
+    {railWidth}
     {chatWidth}
     {userScrolledUp}
     bind:chatError
