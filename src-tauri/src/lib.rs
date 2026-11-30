@@ -708,77 +708,6 @@ fn pump_events(app: &AppHandle<tauri::Wry>, base_url: &str) -> Result<(), String
 }
 
 // ---------------------------------------------------------------------------
-// Mockup frames: `mockup://localhost/<id>` serves the HTML the sidecar
-// wrote to `<appDir>/frames/<id>.html`, wrapped the way the v0.2.4 build
-// did (doctype + the `localaide.choose` / height bridge) under a strict
-// policy: no network, no app access. The iframe is sandboxed without
-// same-origin, so a page cannot reach the app's IPC either.
-// ---------------------------------------------------------------------------
-
-/// What a mockup page may do. connect-src is not listed, so it falls back to
-/// 'none': no fetch, no WebSocket.
-const FRAME_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'";
-
-/// Script added to every page: `localaide.choose(text)` sends the user's
-/// pick to the chat, and the page reports its height so the frame fits.
-const BRIDGE: &str = r#"<script>
-(function(){
-  var sent = false;
-  window.localaide = { choose: function(text){
-    if (sent) return false;
-    text = String(text == null ? "" : text).slice(0, 500);
-    if (!text.trim()) return false;
-    sent = true;
-    parent.postMessage({ localaide: "choose", text: text }, "*");
-    return true;
-  }};
-  function size(){ parent.postMessage({ localaide: "size", height: document.documentElement.scrollHeight }, "*"); }
-  addEventListener("load", size);
-  new ResizeObserver(size).observe(document.documentElement);
-})();
-</script>"#;
-
-/// Serve `mockup://localhost/<id>` (`http://mockup.localhost/<id>` on
-/// Windows). The id is validated to a plain file name so the path can never
-/// escape the frames folder.
-fn serve_mockup(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    use tauri::http::{header, Response, StatusCode};
-
-    let id = request.uri().path().trim_start_matches('/').to_string();
-    let valid = !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    let html = if valid {
-        std::fs::read_to_string(app_dir().join("frames").join(format!("{id}.html"))).ok()
-    } else {
-        None
-    };
-    let builder = Response::builder()
-        .header(header::CONTENT_SECURITY_POLICY, FRAME_CSP)
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Referrer-Policy", "no-referrer")
-        .header(header::CACHE_CONTROL, "no-store");
-    match html {
-        Some(html) => {
-            let doc = format!(
-                "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>html,body{{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}}</style>{BRIDGE}</head><body>{html}</body></html>"
-            );
-            builder
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .body(doc.into_bytes())
-        }
-        None => builder
-            .status(StatusCode::NOT_FOUND)
-            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(b"This page is gone. Ask again to draw it.".to_vec()),
-    }
-    .unwrap_or_else(|_| Response::new(Vec::new()))
-}
-
-// ---------------------------------------------------------------------------
 // Native menu: a port of `electron/main.mjs` buildAppMenu. Every action the
 // renderer owns is sent as a `localaide:menu-action` DOM event (the same
 // event the Electron preload dispatched, so App.svelte's dispatcher and its
@@ -961,7 +890,6 @@ pub fn run() {
         .manage(SidecarState::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("mockup", |_ctx, request| serve_mockup(&request))
         .on_menu_event(handle_menu_event)
         .invoke_handler(proxy::proxy_invoke_handler())
         .setup(|app| {

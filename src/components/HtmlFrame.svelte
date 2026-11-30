@@ -1,11 +1,11 @@
 <script lang="ts">
   // An interface mockup or small page from a ```html block. It runs in a
-  // frame served by the app's mockup: scheme with its own strict policy
-  // (no network, no app access), sandboxed without same-origin. A button
-  // on it can call localaide.choose("…") to send the user's pick.
-  import { convertFileSrc } from "@tauri-apps/api/core";
+  // frame from a blob URL built here, wrapped with the same strict policy
+  // the old mockup: scheme used (no network, no app access, meta CSP) and
+  // sandboxed without same-origin. A button on it can call
+  // localaide.choose("…") to send the user's pick.
   import Icon from "./Icon.svelte";
-  import { api, errorMessage } from "../lib/api/client";
+  import { errorMessage } from "../lib/api/client";
 
   let { source, onChoose }: { source: string; onChoose?: (text: string) => void } = $props();
 
@@ -16,19 +16,48 @@
   let showCode = $state(false);
   let chosen = $state<string | null>(null);
 
+  /// What a mockup page may do. connect-src is not listed, so it falls back to
+  /// 'none': no fetch, no WebSocket.
+  const FRAME_CSP =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'";
+
+  /// Script added to every page: `localaide.choose(text)` sends the user's
+  /// pick to the chat, and the page reports its height so the frame fits.
+  const BRIDGE = `<script>
+(function(){
+  var sent = false;
+  window.localaide = { choose: function(text){
+    if (sent) return false;
+    text = String(text == null ? "" : text).slice(0, 500);
+    if (!text.trim()) return false;
+    sent = true;
+    parent.postMessage({ localaide: "choose", text: text }, "*");
+    return true;
+  }};
+  function size(){ parent.postMessage({ localaide: "size", height: document.documentElement.scrollHeight }, "*"); }
+  addEventListener("load", size);
+  new ResizeObserver(size).observe(document.documentElement);
+})();
+<\/script>`;
+
+  function wrapFrame(html: string): string {
+    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}</style>${BRIDGE}</head><body>${html}</body></html>`;
+  }
+
   $effect(() => {
     const html = source;
     let stale = false;
-    void api
-      .renderFrame(html)
-      .then((id) => {
-        if (!stale) url = convertFileSrc(id, "mockup");
-      })
-      .catch((e: unknown) => {
-        if (!stale) failed = errorMessage(e);
-      });
+    let objectUrl: string | null = null;
+    try {
+      objectUrl = URL.createObjectURL(new Blob([wrapFrame(html)], { type: "text/html" }));
+      if (!stale) url = objectUrl;
+      else URL.revokeObjectURL(objectUrl);
+    } catch (e: unknown) {
+      if (!stale) failed = errorMessage(e);
+    }
     return () => {
       stale = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   });
 
