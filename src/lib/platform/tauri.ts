@@ -287,6 +287,35 @@ export function splashClose(): void {
   }
 }
 
+/** The backend process state the Tauri shell reports (it restarts the
+    sidecar when it dies; see `localaide:backend-state`). */
+export type BackendInfo = {
+  state: "starting" | "ready" | "restarting" | "failed";
+  message: string | null;
+  restarts: number;
+  /** Where the backend writes its log, for the user to send along. */
+  log_path: string;
+};
+
+export const BACKEND_STATE_EVENT = "localaide:backend-state";
+
+/** Current backend state. Null outside the real Tauri shell (Electron and
+    the browser preview have no separately supervised backend). */
+export async function backendStatus(): Promise<BackendInfo | null> {
+  if (bridge() || !globals().__TAURI_INTERNALS__) return null;
+  try {
+    return await invoke<BackendInfo>("backend_status");
+  } catch {
+    return null;
+  }
+}
+
+/** Restarts the backend (Tauri shell only) and resolves with its new state. */
+export async function restartBackend(): Promise<BackendInfo | null> {
+  if (bridge() || !globals().__TAURI_INTERNALS__) return null;
+  return invoke<BackendInfo>("restart_backend");
+}
+
 /** Files dropped on the window, as paths the backend can read. */
 export function getCurrentWebview() {
   return {

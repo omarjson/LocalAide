@@ -20,6 +20,8 @@
 //!   every live webview, which the headless sidecar cannot do.
 //! - Windows (`window_popout`, `splash_close`): pop-out chat windows and
 //!   the boot splash. These names are not in electron/ipc.mjs at all.
+//! - Backend health (`backend_status`, `restart_backend`): also not in
+//!   electron/ipc.mjs; the sidecar cannot restart itself.
 
 use std::path::PathBuf;
 
@@ -504,6 +506,26 @@ pub fn close_splash_window(app: &AppHandle) {
 #[tauri::command]
 pub async fn splash_close(app: AppHandle) {
     close_splash_window(&app);
+}
+
+/// The backend's current state (`starting`, `ready`, `restarting`, `failed`),
+/// for a window that opened after the last `localaide:backend-state` event.
+#[tauri::command]
+pub async fn backend_status(
+    state: tauri::State<'_, SidecarState>,
+) -> Result<crate::BackendInfo, AppError> {
+    Ok(state.backend_info())
+}
+
+/// The restart-backend action: stops the sidecar, starts a new one and
+/// resets the automatic-restart budget. The start blocks for up to the
+/// sidecar's ready timeout, so it runs off the async runtime's threads.
+#[tauri::command]
+pub async fn restart_backend(app: AppHandle) -> Result<crate::BackendInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || crate::restart_backend_now(&app))
+        .await
+        .map_err(|e| AppError::internal(format!("The restart did not finish: {e}")))?
+        .map_err(AppError::sidecar_unavailable)
 }
 
 /// A chat tab in its own window: the same app, booted with the thread id in

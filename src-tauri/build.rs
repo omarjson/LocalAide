@@ -38,7 +38,12 @@ const NATIVE_COMMANDS: &[&str] = &[
 
 /// Native-only commands: implemented in `crate::native`, not in
 /// `electron/ipc.mjs`, so there is no proxy to exclude.
-const NATIVE_ONLY_COMMANDS: &[&str] = &["window_popout", "splash_close"];
+const NATIVE_ONLY_COMMANDS: &[&str] = &[
+    "window_popout",
+    "splash_close",
+    "backend_status",
+    "restart_backend",
+];
 /// ever appears the build fails with a clear message instead of emitting
 /// code that does not compile.
 const RUST_KEYWORDS: &[&str] = &[

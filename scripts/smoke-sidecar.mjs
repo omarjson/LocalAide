@@ -28,7 +28,7 @@ const check = (name, cond, detail = "") => {
 
 const home = await mkdtemp(path.join(tmpdir(), "la-sidecar-smoke-"));
 const child = spawn(process.execPath, [SIDECAR], {
-  env: { ...process.env, LOCALAIDE_HOME: home },
+  env: { ...process.env, LOCALAIDE_HOME: home, LOCALAIDE_SIDECAR_FAULTS: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 
@@ -195,6 +195,22 @@ try {
     `result ok=${selftest.ok} frames=${JSON.stringify(mine.map((f) => f.message?.step))}`,
   );
 
+  // Resilience: nothing that fails outside the guarded invoke path may take
+  // the sidecar down (this is what the Tauri shell's health check relies on).
+  const pidBefore = health.pid;
+  const failing = await invoke("open_link", { url: "not a url" });
+  check("a failing command leaves the sidecar answering /health", failing.ok === false && (await (await fetch(`${base}/health`)).json()).pid === pidBefore);
+  for (const kind of ["throw", "reject", "spawn"]) {
+    const injected = await fetch(`${base}/__fault?kind=${kind}`, { method: "POST" });
+    check(`injected ${kind} fault is accepted`, injected.status === 200, `HTTP ${injected.status}`);
+    await new Promise((r) => setTimeout(r, 300));
+    const after = await (await fetch(`${base}/health`)).json().catch(() => null);
+    check(`sidecar survives an uncaught ${kind} fault (same pid, still healthy)`, after?.ok === true && after.pid === pidBefore, JSON.stringify(after));
+    const still = await invoke("config_load");
+    check(`invoke still works after the ${kind} fault`, still.ok === true, JSON.stringify(still).slice(0, 200));
+  }
+  check("the faults were logged with a stack, not swallowed silently", /uncaughtException/.test(stderr) && /unhandledRejection/.test(stderr), stderr.slice(-400));
+
   // Malformed body: HTTP 400 with the same error envelope.
   const badBody = await fetch(`${base}/invoke`, { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" });
   const badBodyJson = await badBody.json();
@@ -218,6 +234,63 @@ try {
     new Promise((_, reject) => setTimeout(() => reject(new Error("sidecar did not exit within 10s of SIGTERM")), 10_000)),
   ]);
   check("SIGTERM shuts the sidecar down with exit code 0", code === 0 && signal === null, `code ${code}, signal ${signal}`);
+}
+
+// ---- Health check and restart path ----------------------------------------
+// The Rust shell (src-tauri/src/lib.rs, spawn_supervisor) polls GET /health,
+// treats a dead process or failed probes as "backend down", and respawns the
+// sidecar, reading the new port from the ready line. Rust is not runnable in
+// this smoke, so this models the shell's contract against the real sidecar:
+// kill it hard, see /health fail, start a new one on a new port, and see the
+// same data directory answer again.
+async function startSidecar() {
+  const c = spawn(process.execPath, [SIDECAR], {
+    env: { ...process.env, LOCALAIDE_HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  c.stderr.resume();
+  const exited = new Promise((resolve) => c.on("exit", (code, signal) => resolve({ code, signal })));
+  const p = await new Promise((resolve, reject) => {
+    let out = "";
+    const timer = setTimeout(() => reject(new Error("restarted sidecar not ready in 60s")), 60_000);
+    c.stdout.on("data", (d) => {
+      out += d.toString();
+      const line = out.split("\n").find((l) => l.startsWith("LOCALAIDE_SIDECAR_READY "));
+      if (line) {
+        clearTimeout(timer);
+        resolve(JSON.parse(line.slice("LOCALAIDE_SIDECAR_READY ".length)).port);
+      }
+    });
+    exited.then(() => reject(new Error("restarted sidecar exited early")));
+  });
+  return { c, port: p, exited };
+}
+const probe = async (p) => {
+  try {
+    const r = await fetch(`http://127.0.0.1:${p}/health`, { signal: AbortSignal.timeout(3000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+};
+try {
+  const first = await startSidecar();
+  check("shell contract: a started sidecar passes the health probe", await probe(first.port));
+  first.c.kill("SIGKILL");
+  await first.exited;
+  check("shell contract: a killed sidecar fails the health probe", !(await probe(first.port)));
+  const second = await startSidecar();
+  check("shell contract: the respawned sidecar reports a port and passes the probe", (await probe(second.port)) === true, `port ${second.port}`);
+  const cfg2 = await (await fetch(`http://127.0.0.1:${second.port}/invoke`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cmd: "config_load", args: {} }),
+  })).json();
+  check("shell contract: invokes work again on the new port", cfg2.ok === true);
+  second.c.kill("SIGTERM");
+  await second.exited;
+} catch (e) {
+  check("health check / restart path", false, String(e?.message ?? e));
 }
 
 await rm(home, { recursive: true, force: true });

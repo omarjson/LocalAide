@@ -78,9 +78,13 @@ export async function startRerankEngine(modelId) {
   }
   const port = await freePort();
   const apiKey = crypto.randomBytes(24).toString("hex");
-  const child = spawnQuiet(binary, [
-    "-m", file, "--rerank", "--host", "127.0.0.1", "--port", String(port),
-  ]);
+  const child = spawn(
+    binary,
+    ["-m", file, "--rerank", "--host", "127.0.0.1", "--port", String(port)],
+    { env: { ...process.env, LLAMA_API_KEY: apiKey }, stdio: ["ignore", "ignore", "ignore"], windowsHide: true },
+  );
+  // An unrunnable binary emits "error"; unhandled, it would kill the sidecar.
+  child.on("error", (e) => log("warn", "reranker did not start", String(e)));
   child.on("exit", () => {
     if (running?.child === child) running = null;
   });
