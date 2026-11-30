@@ -343,7 +343,7 @@
       </div>
       {#if showImport}
         <div class="mt-2 space-y-2">
-          <textarea
+          <textarea aria-label="Bot package JSON"
             class="w-full rounded-lg border border-ink-700 bg-ink-950 p-2 font-mono text-xs text-ink-200"
             rows="5"
             placeholder="Paste a .localaide-bot.json package here…"
@@ -426,7 +426,7 @@
             <Button variant={memoryScope === "this" ? "primary" : undefined} onclick={() => switchMemoryScope("this")}>This bot</Button>
             <Button variant={memoryScope === "all" ? "primary" : undefined} onclick={() => switchMemoryScope("all")}>All bots</Button>
           </div>
-          <textarea
+          <textarea aria-label="Bot memory"
             class="mt-2 w-full rounded-lg border border-ink-700 bg-ink-900 p-2 text-sm text-ink-200"
             rows="4"
             placeholder={memoryScope === "all" ? "Things every bot should remember…" : `Things ${selected.name} should remember…`}
@@ -442,8 +442,8 @@
         <div class="mt-4 rounded-lg border border-ink-800 bg-ink-950 p-3">
           <h3 class="text-xs font-semibold uppercase tracking-wide text-ink-500">Work ({selectedTasks.length})</h3>
           <div class="mt-2 flex flex-col gap-2 sm:flex-row">
-            <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100" placeholder="New task title…" bind:value={taskTitle} />
-            <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100" placeholder="What should the bot do? (optional)" bind:value={taskBody} />
+            <input aria-label="Task title" class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100" placeholder="New task title…" bind:value={taskTitle} />
+            <input aria-label="Task details" class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100" placeholder="What should the bot do? (optional)" bind:value={taskBody} />
             <Button variant="primary" disabled={!taskTitle.trim()} onclick={() => void createTask()}>Add task</Button>
           </div>
           {#if selectedTasks.length === 0}

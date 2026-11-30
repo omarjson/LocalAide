@@ -1506,7 +1506,7 @@ let flagsFetching = $state(false);
           </div>
           <div class="mt-4 rounded-lg border border-ink-700 bg-ink-900 p-4">
             <h3 class="font-semibold text-ink-50">Create a backup</h3>
-            <div class="mt-3 flex flex-col gap-2 sm:flex-row"><input type="password" bind:value={backupPass} placeholder="Passphrase, at least 8 characters" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-400 focus:border-edge" /><Button variant="primary" disabled={backupBusy || backupPass.length < 8} onclick={() => void runBackup()}>{backupBusy ? "Working…" : "Back up now"}</Button></div>
+            <div class="mt-3 flex flex-col gap-2 sm:flex-row"><input aria-label="Backup passphrase" type="password" bind:value={backupPass} placeholder="Passphrase, at least 8 characters" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-400 focus:border-edge" /><Button variant="primary" disabled={backupBusy || backupPass.length < 8} onclick={() => void runBackup()}>{backupBusy ? "Working…" : "Back up now"}</Button></div>
             {#if backupConfig?.last_backup_at}<p class="mt-2 text-sm text-ink-400">Last backup: {new Date(backupConfig.last_backup_at * 1000).toLocaleString()}</p>{/if}
           </div>
           <div class="mt-4 rounded-lg border border-ink-700 bg-ink-900 p-4">
@@ -1515,7 +1515,7 @@ let flagsFetching = $state(false);
               <p class="mt-2 text-sm text-ink-400">No backup files are in that folder yet.</p>
             {:else}
               <div class="mt-3 space-y-2">{#each backups as backup (backup.file_name)}<button type="button" onclick={() => selectedBackup = backup.file_name} class={`w-full rounded-md border p-3 text-left text-sm ${selectedBackup === backup.file_name ? "border-ink-600 bg-veil/8 text-ink-100" : "border-ink-700 text-ink-300 hover:bg-veil/5"}`}>{backup.file_name} · {(backup.size_bytes / 1024).toFixed(0)} KB</button>{/each}</div>
-              <div class="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center"><input type="password" bind:value={restorePass} placeholder="Passphrase for the selected backup" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-400 focus:border-edge" /><label class="flex items-center gap-2 text-sm text-ink-400"><input type="checkbox" bind:checked={restoreConfigFlag} class="accent-ember-500" />Also restore settings</label><Button variant="secondary" disabled={backupBusy || !selectedBackup || !restorePass} onclick={() => void runRestore()}>Restore</Button></div>
+              <div class="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center"><input aria-label="Restore passphrase" type="password" bind:value={restorePass} placeholder="Passphrase for the selected backup" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-400 focus:border-edge" /><label class="flex items-center gap-2 text-sm text-ink-400"><input type="checkbox" bind:checked={restoreConfigFlag} class="accent-ember-500" />Also restore settings</label><Button variant="secondary" disabled={backupBusy || !selectedBackup || !restorePass} onclick={() => void runRestore()}>Restore</Button></div>
             {/if}
           </div>
           {#if backupNotice}<div class="mt-3 border-l-2 border-ember-500/50 pl-3 text-sm text-ink-300">{backupNotice}</div>{/if}

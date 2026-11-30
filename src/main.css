@@ -639,3 +639,47 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 input[type="range"]:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 1px var(--color-ember-600), 0 0 0 5px color-mix(in oklab, var(--color-ember-500) 30%, transparent);
 }
+
+/* ---- Touch and overscroll (web interface guidelines) ------------------ */
+/* No double-tap zoom delay on controls; a quiet tap flash instead of the
+ * platform default. */
+a,
+button,
+summary,
+label,
+select,
+input,
+textarea,
+[role="button"],
+[role="menuitem"],
+[role="option"],
+[role="tab"] {
+  touch-action: manipulation;
+}
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+/* A desktop pointer never needs the page to rubber-band. Coarse pointers
+ * keep the default so pull-to-refresh and edge swipes still work. */
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+/* Scrolling inside a dialog, menu or drawer must not scroll the page behind. */
+[role="dialog"],
+[role="menu"],
+[role="listbox"],
+[aria-modal="true"] {
+  overscroll-behavior: contain;
+}
+/* Numbers line up in columns and meters. */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+/* Headings do not end on a lone word. */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}

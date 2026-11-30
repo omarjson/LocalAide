@@ -346,7 +346,7 @@
         </div>
       </div>
       <div class="mt-3 flex flex-col gap-2 sm:flex-row">
-        <input bind:value={stepText} placeholder="What happened in this step?" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-edge" />
+        <input aria-label="Step description" bind:value={stepText} placeholder="What happened in this step?" class="h-10 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-edge" />
         <Button variant="secondary" disabled={busy || goal.status !== "active"} onclick={() => void step()}>Record step</Button>
         <Button variant="primary" disabled={busy || goal.status !== "active"} onclick={() => void complete()}>Complete</Button>
       </div>

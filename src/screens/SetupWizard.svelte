@@ -59,7 +59,7 @@
   let budget = $state(0);
   let selected = $state<Preset | null>(null);
   let progress = $state(0);
-  let status = $state("Detecting system memory...");
+  let status = $state("Detecting system memory…");
   let detectError = $state(false);
   let setupError = $state<string | null>(null);
 
@@ -184,7 +184,7 @@
     if (!selected) return;
     setupError = null;
     const preset = selected;
-    step = "download"; status = `Downloading ${preset.name} models...`;
+    step = "download"; status = `Downloading ${preset.name} models…`;
     progress = 0;
     try {
       await api.downloadModelPreset(preset.id, (evt) => {
@@ -192,7 +192,7 @@
         progress = Math.round(evt.percent);
         status = progress >= 100
           ? "Starting the model. The first start also downloads the engine for this processor, so it can take a minute."
-          : `Downloading ${preset.name} (${evt.model_id})...`;
+          : `Downloading ${preset.name} (${evt.model_id})…`;
       });
       step = "done"; status = `${preset.name} is installed and ready to chat. You can switch models any time on the Models screen.`;
     } catch (e: unknown) {
@@ -272,14 +272,14 @@
       communityModelId = res.id;
       step = "download";
       progress = 0;
-      status = `Downloading ${label}...`;
+      status = `Downloading ${label}…`;
       await api.downloadModel(res.id, (evt) => {
         if (evt.status === "failed") return;
         progress = Math.round(evt.percent);
-        status = `Downloading ${label} (${Math.round(evt.percent)}%)...`;
+        status = `Downloading ${label} (${Math.round(evt.percent)}%)…`;
       });
       // Downloads do not start a model by themselves, so load it for chat now.
-      status = `Starting ${label}...`;
+      status = `Starting ${label}…`;
       try {
         await api.activateModel(res.id);
         status = `${label} is ready. You can switch models any time on the Models screen.`;
@@ -427,7 +427,7 @@
             {:else}
               <div class="text-sm font-semibold text-ink-200 mb-2">Community models (Hugging Face)</div>
               <div class="flex gap-2">
-                <input
+                <input aria-label="Search public community models"
                   type="text"
                   bind:value={wfQuery}
                   placeholder="Search public community models…"

@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import "./main.css";
 import App from "./App.svelte";
+import { watchForms } from "./lib/formHygiene";
 
 const target = document.getElementById("app");
 if (!target) {
@@ -8,5 +9,6 @@ if (!target) {
 }
 
 const app = mount(App, { target });
+watchForms();
 
 export default app;

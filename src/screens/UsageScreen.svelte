@@ -660,8 +660,8 @@
           <Button variant="primary" onclick={() => void saveLimits()}>Save cap</Button>
         </div>
         <div class="mt-3 flex flex-wrap items-center gap-2">
-          <input class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Source (chat, bot, automation…)" bind:value={limitSource} />
-          <input type="number" min="0" step="0.01" class="w-28 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="USD" bind:value={limitUsd} />
+          <input aria-label="Limit source" class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Source (chat, bot, automation…)" bind:value={limitSource} />
+          <input aria-label="Limit in USD" type="number" min="0" step="0.01" class="w-28 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="USD" bind:value={limitUsd} />
           <Button onclick={() => void addSourceLimit()}>Add per-source limit</Button>
         </div>
         {#if (limits?.per_source ?? []).length > 0}
@@ -692,10 +692,10 @@
           </ul>
         {/if}
         <div class="mt-3 flex flex-wrap items-center gap-2">
-          <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Model id" bind:value={priceModel} />
-          <input type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="In $/1M" bind:value={priceIn} />
-          <input type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Out $/1M" bind:value={priceOut} />
-          <input class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Map to (optional)" bind:value={priceMapTo} />
+          <input aria-label="Model id" class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Model id" bind:value={priceModel} />
+          <input aria-label="Input price per million tokens" type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="In $/1M" bind:value={priceIn} />
+          <input aria-label="Output price per million tokens" type="number" min="0" step="0.01" class="w-24 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Out $/1M" bind:value={priceOut} />
+          <input aria-label="Map to model" class="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="Map to (optional)" bind:value={priceMapTo} />
           <Button variant="primary" onclick={() => void savePrice()}>Save price</Button>
         </div>
       </div>

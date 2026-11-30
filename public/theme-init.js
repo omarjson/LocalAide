@@ -13,6 +13,8 @@
     theme = prefersLight ? "light" : "dark";
   }
   document.documentElement.dataset.theme = theme;
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "light" ? "#f7f7f7" : "#141414");
   var accent = null;
   var font = null;
   var density = null;
