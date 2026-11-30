@@ -36,7 +36,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,10 @@ pub struct SidecarState {
     /// Automatic restarts since the backend was last healthy for
     /// `STABLE_AFTER`. At `MAX_RESTART_ATTEMPTS` the supervisor gives up.
     restart_attempts: AtomicU32,
+    /// Bumped by every manual restart. A supervisor restart that was waiting
+    /// out its backoff compares it and stands down, so it never kills a
+    /// backend the user just restarted.
+    restart_generation: AtomicU64,
 }
 
 /// Locks a mutex even if a panicking thread poisoned it: the data here is
@@ -156,6 +160,7 @@ impl SidecarState {
             }),
             restart_lock: Mutex::new(()),
             restart_attempts: AtomicU32::new(0),
+            restart_generation: AtomicU64::new(0),
         }
     }
 
@@ -619,19 +624,24 @@ fn sidecar_log_path() -> PathBuf {
     app_dir().join("logs").join("sidecar.log")
 }
 
-/// The log is rotated to `sidecar.log.1` past this size when a start opens it.
+/// The log is rotated to `sidecar.log.1` past this size, checked when a start
+/// opens it and on every line written.
 const SIDECAR_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 type SidecarLog = Arc<Mutex<std::fs::File>>;
+
+fn rotate_sidecar_log_if_large(path: &std::path::Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+}
 
 /// Opens the sidecar log for appending. A log that cannot be opened must not
 /// stop the app, so failure gives `None` and output is only inherited.
 fn open_sidecar_log() -> Option<SidecarLog> {
     let path = sidecar_log_path();
     std::fs::create_dir_all(path.parent()?).ok()?;
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
-        let _ = std::fs::rename(&path, path.with_extension("log.1"));
-    }
+    rotate_sidecar_log_if_large(&path);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -647,6 +657,19 @@ fn write_log_line(log: &Option<SidecarLog>, source: &str, line: &str) {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let mut file = lock(log);
+        // A long-lived sidecar keeps its handle, so rotate here too: the
+        // renamed file stays open for this handle, so reopen after renaming.
+        if file.metadata().is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
+            let path = sidecar_log_path();
+            rotate_sidecar_log_if_large(&path);
+            if let Ok(fresh) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                *file = fresh;
+            }
+        }
         let _ = writeln!(file, "[{secs}] {source}: {line}");
     }
 }
@@ -816,32 +839,41 @@ fn sleep_unless_shutting_down(total: Duration) -> bool {
 
 /// Replaces the sidecar: stops the old child, starts a new one, stores the
 /// new port, and marks the backend ready. Serialized by `restart_lock`.
-fn restart_sidecar(app: &AppHandle<tauri::Wry>) -> Result<(), String> {
+/// With `expected_generation` (the supervisor), it does nothing and returns
+/// `Ok(false)` if a manual restart happened since the supervisor decided.
+fn restart_sidecar(
+    app: &AppHandle<tauri::Wry>,
+    expected_generation: Option<u64>,
+) -> Result<bool, String> {
     let state = app.state::<SidecarState>();
     let _guard = lock(&state.restart_lock);
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return Err("LocalAide is closing.".to_string());
+    }
+    if expected_generation.is_some_and(|g| g != state.restart_generation.load(Ordering::SeqCst)) {
+        return Ok(false);
     }
     *lock(&state.port) = None;
     state.stop_child();
     spawn_sidecar(app)?;
     lock(&state.backend).restarts += 1;
     set_backend_state(app, "ready", None);
-    Ok(())
+    Ok(true)
 }
 
 /// The restart-backend action: a fresh start the user asked for, which also
 /// gives the supervisor its full attempt budget back. Blocking.
 fn restart_backend_now(app: &AppHandle<tauri::Wry>) -> Result<BackendInfo, String> {
     let state = app.state::<SidecarState>();
+    state.restart_generation.fetch_add(1, Ordering::SeqCst);
     state.restart_attempts.store(0, Ordering::Relaxed);
     set_backend_state(
         app,
         "restarting",
         Some("Restarting the backend.".to_string()),
     );
-    match restart_sidecar(app) {
-        Ok(()) => Ok(state.backend_info()),
+    match restart_sidecar(app, None) {
+        Ok(_) => Ok(state.backend_info()),
         Err(e) => {
             set_backend_state(app, "failed", Some(e.clone()));
             Err(e)
@@ -889,7 +921,14 @@ fn spawn_supervisor(app: AppHandle<tauri::Wry>) {
                 "shell",
                 &format!("{reason} Restarting it."),
             );
+            let generation = state.restart_generation.load(Ordering::SeqCst);
+            let superseded = || state.restart_generation.load(Ordering::SeqCst) != generation;
             loop {
+                // A manual restart owns the state now; leave it alone.
+                if superseded() {
+                    misses = 0;
+                    break;
+                }
                 let attempt = state.restart_attempts.fetch_add(1, Ordering::Relaxed) + 1;
                 if attempt > MAX_RESTART_ATTEMPTS {
                     let message = format!(
@@ -908,13 +947,19 @@ fn spawn_supervisor(app: AppHandle<tauri::Wry>) {
                 if !sleep_unless_shutting_down(restart_backoff(attempt)) {
                     return;
                 }
-                match restart_sidecar(&app) {
-                    Ok(()) => {
+                match restart_sidecar(&app, Some(generation)) {
+                    Ok(restarted) => {
                         misses = 0;
-                        last_restart = Some(Instant::now());
+                        if restarted {
+                            last_restart = Some(Instant::now());
+                        }
                         break;
                     }
                     Err(e) => {
+                        if superseded() {
+                            misses = 0;
+                            break;
+                        }
                         eprintln!("[localaide] restart attempt {attempt} failed: {e}");
                         write_log_line(
                             &open_sidecar_log(),

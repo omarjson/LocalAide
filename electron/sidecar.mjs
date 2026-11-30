@@ -66,11 +66,13 @@ const log = (...parts) => console.error("[sidecar]", ...parts);
 // Anything thrown outside the guarded invoke path (a child process "error"
 // event nobody listened for, a rejected promise nobody awaited, a timer
 // callback) used to end the whole Node process silently, and the shell then
-// failed every invoke forever. Log it with the stack and keep serving: the
-// request handlers hold no shared state that a stray throw could corrupt.
-// A crash loop is not "safe to keep alive", so more than FAULT_LIMIT faults
-// inside FAULT_WINDOW_MS exits non-zero and lets the shell respawn us clean.
-const FAULT_LIMIT = 50;
+// failed every invoke forever. Log it with the stack and keep serving a
+// one-off fault. Node warns that state may be inconsistent after an uncaught
+// exception (the engine, embedding and rerank modules keep module-level
+// process state), so a repeating fault is not "safe to keep alive": more than
+// FAULT_LIMIT faults inside FAULT_WINDOW_MS exits non-zero and lets the shell
+// respawn us clean.
+const FAULT_LIMIT = 5;
 const FAULT_WINDOW_MS = 60_000;
 const faultTimes = [];
 function noteFault(kind, error) {
