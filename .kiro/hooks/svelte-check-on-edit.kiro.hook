@@ -9,6 +9,6 @@
   },
   "then": {
     "type": "command",
-    "command": "npm run check"
+    "command": "pnpm check"
   }
 }

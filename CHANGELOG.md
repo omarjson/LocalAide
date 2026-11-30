@@ -11,6 +11,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **The backend is Tauri again — with Node as a sidecar.** The 0.2.5 Electron shell is replaced by a small Rust/Tauri shell (window, menu, native dialogs) that spawns the Node backend from `electron/sidecar.mjs` as a local HTTP sidecar, so every IPC command, the chat loop, voice, share, backups and the rest run unchanged. The app ships its own Node runtime inside the installer, so it works on machines without Node installed.
 - **Smaller download.** The installers are roughly a third of the Electron ones: about 50 MB per Mac DMG (a ~12 MB Tauri shell plus the ~35 MB bundled Node runtime), instead of ~178 MB.
 
+### Fixed
+- **macOS has its native title bar again.** The Tauri window and pop-outs no longer force `decorations: false` on macOS (`src-tauri/tauri.macos.conf.json`, `native.rs`).
+- **The model picker no longer outgrows the window.** Its height is capped and it scrolls inside, so every provider is reachable at 800x560.
+- **Providers saved without `/v1` list their models.** The model list falls back to `/v1/models` and accepts `data`, `models` and bare-array replies.
+- **Long provider names, addresses and errors wrap in Settings.**
+- **The OpenCode link only shows when its module is on.**
+- **Web interface guidelines pass:** missing labels, `theme-color`, touch and overscroll behaviour, and ellipsis characters.
+
+### Removed
+- A stray `cmdlist.txt`, `scripts/extract-commands.mjs` and an empty `LocalAide` gitlink.
+
 ### Added
 - **CI builds and releases the Tauri app.** The workflow runs the Rust gate (formatting, Clippy, tests on Linux and Windows) and builds signed-ready Tauri bundles per platform — macOS DMGs (Apple Silicon and Intel), Windows installers (x64 and ARM64, each with its own filename), Linux AppImage and .deb — published as a draft release with checksums and an SBOM.
 
