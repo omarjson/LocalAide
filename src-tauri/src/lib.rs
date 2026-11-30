@@ -659,7 +659,10 @@ fn write_log_line(log: &Option<SidecarLog>, source: &str, line: &str) {
         let mut file = lock(log);
         // A long-lived sidecar keeps its handle, so rotate here too: the
         // renamed file stays open for this handle, so reopen after renaming.
-        if file.metadata().is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
+        if file
+            .metadata()
+            .is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES)
+        {
             let path = sidecar_log_path();
             rotate_sidecar_log_if_large(&path);
             if let Ok(fresh) = std::fs::OpenOptions::new()
