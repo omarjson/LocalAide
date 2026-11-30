@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { popoutChat, splashClose } from "./lib/platform/tauri";
+  import { platform } from "./lib/platform";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
@@ -142,6 +143,10 @@
   const SIDEBAR_MAX = 420;
   let sidebarWidth = $state(loadWidth(SIDEBAR_WIDTH_KEY, 256, SIDEBAR_MIN, SIDEBAR_MAX));
   let sidebarDragging = $state(false);
+  // The mobile drawer starts under the chrome. macOS draws no header, only
+  // the tab row, which shows on the chat screen when tabs exist.
+  const chromeRow = $derived(platform() !== "mac" || (screen === "chat" && chats.tabs.length > 0));
+  const drawerTop = $derived(chromeRow ? "top-10" : "top-0");
   // Screens that are not in the sidebar's main list live in its More menu.
   let moreOpen = $state(false);
   const moreItems: { id: NavId; label: string; icon: IconName }[] = [
@@ -151,6 +156,7 @@
     { id: "pullrequests", label: "Source control", icon: "git" },
     { id: "decisions", label: "Decisions", icon: "inbox" },
   ];
+  const moreVisible = $derived(moreItems.some((i) => navVisible(i.id)));
   const moreActive = $derived(moreItems.some((i) => i.id === screen));
   // Narrow labels only on large screens; the mobile drawer always shows them.
   const showLabels = $derived(!collapsed || mobileNav);
@@ -341,6 +347,8 @@
   // The model engine downloads the first time a model loads.
   let engineDownload = $state<EngineDownloadEvent | null>(null);
   onMount(() => {
+    // Per-model traits were removed in 0.2.6; drop the orphaned overrides.
+    try { localStorage.removeItem("localaide-model-traits"); } catch { /* storage unavailable */ }
     let stop: (() => void) | undefined;
     let closed = false;
     void listen<EngineDownloadEvent>("engine-download", (event) => {
@@ -695,8 +703,8 @@
   />
   <div class="flex flex-1 min-h-0">
   {#if mobileNav}
-    <!-- Starts under the chrome bar (h-10), so the window buttons stay reachable. -->
-    <div role="presentation" class="fixed inset-x-0 bottom-0 top-10 z-30 bg-black/50 backdrop-blur-[2px] lg:hidden" in:fade={{ duration: dur(motion.base) }} out:fade={{ duration: dur(motion.fast) }} onclick={() => mobileNav = false}></div>
+    <!-- Starts under the chrome row (h-10) when one is drawn, so the window buttons stay reachable. -->
+    <div role="presentation" class={`fixed inset-x-0 bottom-0 ${drawerTop} z-30 bg-black/50 backdrop-blur-[2px] lg:hidden`} in:fade={{ duration: dur(motion.base) }} out:fade={{ duration: dur(motion.fast) }} onclick={() => mobileNav = false}></div>
   {/if}
   <!-- The title bar above carries no logo or name (on macOS it is just
        the traffic lights and the drag area), so the sidebar starts with
@@ -704,7 +712,7 @@
        title bar rather than over it. A pop-out window shows one chat and
        no sidebar at all. -->
   {#if !popoutMode}
-  <aside class={`fixed lg:relative top-10 bottom-0 lg:top-auto lg:bottom-auto left-0 z-40 shrink-0 bg-ink-950 border-r border-edge lg:border-r-0 flex flex-col px-1.5 pb-1.5 pt-2 ${sidebarDragging ? '' : 'transition-[transform,width] duration-300 ease-out'} w-64 ${collapsed ? 'lg:w-[60px]' : 'lg:w-[var(--sidebar-w)]'} ${mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`} style={`--sidebar-w:${sidebarWidth}px`} aria-label="Main navigation">
+  <aside class={`fixed lg:relative ${drawerTop} bottom-0 lg:top-auto lg:bottom-auto left-0 z-40 shrink-0 bg-ink-950 border-r border-edge lg:border-r-0 flex flex-col px-1.5 pb-1.5 pt-2 ${sidebarDragging ? '' : 'transition-[transform,width] duration-300 ease-out'} w-64 ${collapsed ? 'lg:w-[60px]' : 'lg:w-[var(--sidebar-w)]'} ${mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`} style={`--sidebar-w:${sidebarWidth}px`} aria-label="Main navigation">
     <div class="lg:hidden flex h-9 shrink-0 items-center justify-end px-1">
       <button aria-label="Close navigation" onclick={() => mobileNav = false} class="p-2 rounded-md hover:bg-veil/5"><Icon name="close" class="w-4 h-4" /></button>
     </div>
@@ -786,6 +794,7 @@
     </nav>
     <div class="shrink-0 space-y-0.5 pt-1.5 border-t border-ink-800">
       <!-- Every other screen lives in this menu, so each one stays one click away. -->
+      {#if moreVisible}
       <div class="relative" use:popover={{ open: moreOpen, onClose: () => (moreOpen = false) }}>
         <button
           type="button"
@@ -795,7 +804,7 @@
           aria-label={showLabels ? undefined : "More screens"}
           title={showLabels ? undefined : "More screens"}
           data-nav="more"
-          class={`w-full flex items-center h-9 rounded-md text-sm text-left transition-colors ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center'} ${moreActive || moreOpen ? 'bg-veil/6 text-ink-50' : 'text-ink-400 hover:bg-veil/5 hover:text-ink-100'}`}
+          class={`touch-target w-full flex items-center h-9 rounded-md text-sm text-left transition-colors ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center'} ${moreActive || moreOpen ? 'bg-veil/6 text-ink-50' : 'text-ink-400 hover:bg-veil/5 hover:text-ink-100'}`}
         >
           <Icon name="more" class="w-[18px] h-[18px] shrink-0" />
           {#if showLabels}<span class="truncate">More</span>{/if}
@@ -811,7 +820,7 @@
                   data-nav={item.id}
                   aria-current={screen === item.id ? "page" : undefined}
                   onclick={() => { moreOpen = false; navigate(item.id); }}
-                  class={`flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors ${screen === item.id ? 'bg-veil/6 font-medium text-ink-50' : 'text-ink-300 hover:bg-veil/5 hover:text-ink-50'}`}
+                  class={`touch-target flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors ${screen === item.id ? 'bg-veil/6 font-medium text-ink-50' : 'text-ink-300 hover:bg-veil/5 hover:text-ink-50'}`}
                 >
                   <Icon name={item.icon} class="h-[18px] w-[18px] shrink-0" />
                   <span class="truncate">{item.label}</span>
@@ -821,6 +830,7 @@
           </div>
         {/if}
       </div>
+      {/if}
       {@render navItem("settings", "Settings", "settings")}
     </div>
     {#if showLabels}

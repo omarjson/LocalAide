@@ -44,7 +44,7 @@
   aria-expanded={ariaExpanded}
   aria-haspopup={ariaHaspopup}
   onclick={onclick}
-  class={`state-layer touch-target inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm whitespace-nowrap transition-[background-color,color,border-color,box-shadow] duration-150 ease-out disabled:cursor-default disabled:opacity-50 ${variants[variant]} ${className}`}
+  class={`state-layer inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm whitespace-nowrap transition-[background-color,color,border-color,box-shadow] duration-150 ease-out disabled:cursor-default disabled:opacity-50 ${variants[variant]} ${className}`}
 >
   {@render children?.()}
 </button>
