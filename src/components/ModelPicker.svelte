@@ -13,7 +13,6 @@
   import { api } from "../lib/api/client";
   import { requestSettings } from "../lib/nav.svelte";
   import type { DriverStatus } from "../lib/api/bindings";
-  import { anyTraitSet, MAX_TOKENS_OPTIONS, NO_TRAITS, SERVICE_TIER_OPTIONS, TEMPERATURE_OPTIONS, maxTokensOptionId, serviceTierOptionId, temperatureOptionId, type ModelTraits } from "../lib/modelTraits";
   import type { ModelChoice, ModelChoices } from "../lib/api/bindings";
 
   interface Props {
@@ -34,9 +33,6 @@
     activeKey?: string | null;
     /** Picker keys, most recent first, for the Recent section. */
     recentKeys?: string[];
-    /** The active model's traits, and the setter for them. */
-    traits?: ModelTraits | null;
-    onTraits?: (patch: Partial<ModelTraits>) => void;
     /** A started chat is bound to its provider; other providers are disabled. */
     lockedProviderId?: string | null;
     /** The project folder this chat works in, for its per-project default. */
@@ -65,8 +61,6 @@
     onEffort,
     activeKey = null,
     recentKeys = [],
-    traits = null,
-    onTraits,
     lockedProviderId = null,
     folderName = null,
     projectDefaultKey = null,
@@ -483,45 +477,6 @@
           </div>
         {/if}
 
-        {#if onTraits && active}
-          {@const t = traits ?? NO_TRAITS}
-          <div class="border-t border-ink-800 px-3 pb-3 pt-2.5">
-            <div class="flex items-center gap-2 text-sm">
-              <span class="text-ink-400">Traits</span>
-              <span class="font-semibold text-ink-50">{shortName(active)}</span>
-              {#if anyTraitSet(t)}<span class="badge">Set</span>{/if}
-            </div>
-            <div class="mt-2 space-y-2">
-              <div class="trait-row">
-                <span class="trait-label">Temperature</span>
-                <span class="trait-btns" role="group" aria-label="Temperature">
-                  {#each TEMPERATURE_OPTIONS as o (o.id)}
-                    <button type="button" aria-pressed={temperatureOptionId(t.temperature) === o.id} onclick={() => onTraits?.({ temperature: o.value })} class={`fchip ${temperatureOptionId(t.temperature) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
-                  {/each}
-                </span>
-              </div>
-              <div class="trait-row">
-                <span class="trait-label">Max tokens</span>
-                <span class="trait-btns" role="group" aria-label="Max tokens">
-                  {#each MAX_TOKENS_OPTIONS as o (o.id)}
-                    <button type="button" aria-pressed={maxTokensOptionId(t.max_tokens) === o.id} onclick={() => onTraits?.({ max_tokens: o.value })} class={`fchip ${maxTokensOptionId(t.max_tokens) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
-                  {/each}
-                </span>
-              </div>
-              {#if !active.local}
-                <div class="trait-row">
-                  <span class="trait-label">Service tier</span>
-                  <span class="trait-btns" role="group" aria-label="Service tier">
-                    {#each SERVICE_TIER_OPTIONS as o (o.id)}
-                      <button type="button" aria-pressed={serviceTierOptionId(t.service_tier) === o.id} onclick={() => onTraits?.({ service_tier: o.value })} class={`fchip ${serviceTierOptionId(t.service_tier) === o.id ? "fchip-on" : ""}`}>{o.label}</button>
-                    {/each}
-                  </span>
-                </div>
-              {/if}
-            </div>
-          </div>
-        {/if}
-
         {#if folderName && active}
           <div class="border-t border-ink-800 px-3 py-2.5">
             {#if projectDefaultKey === active.key}
@@ -690,22 +645,6 @@
   }
   .fanout-btn:disabled {
     opacity: 0.5;
-  }
-  .trait-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .trait-label {
-    width: 6.5rem;
-    flex-shrink: 0;
-    font-size: 0.8125rem;
-    color: var(--color-ink-400);
-  }
-  .trait-btns {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
   }
   .prov-row:disabled,
   .prov-head:disabled {

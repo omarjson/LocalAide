@@ -22,7 +22,6 @@
     TodoItem,
   } from "../lib/api/bindings";
   import type { ContextSegment, ContextUsage } from "../lib/contextUsage";
-  import type { ModelTraits } from "../lib/modelTraits";
   import ChatInput, { type ToolServer } from "./ChatInput.svelte";
   import ContextMeter from "./ContextMeter.svelte";
   import ModelPicker from "./ModelPicker.svelte";
@@ -119,9 +118,6 @@
     onEffortChange: (effort: string) => void;
     /** Picker keys, most recent first, for the Recent section. */
     recentKeys: string[];
-    /** The active model's traits, and the setter for them. */
-    traits: ModelTraits | null;
-    onTraits: (patch: Partial<ModelTraits>) => void;
     /** A started chat is bound to its provider; other providers are disabled. */
     lockedProviderId: string | null;
     /** The project folder this chat works in, for its per-project default. */
@@ -226,8 +222,6 @@
     onChangeApprovalMode,
     onEffortChange,
     recentKeys,
-    traits,
-    onTraits,
     lockedProviderId,
     folderName,
     projectDefaultKey,
@@ -398,8 +392,6 @@
           onManageProviders={moduleOn("online") ? onOpenAddProvider : undefined}
           onGetModels={onGetModels}
           {recentKeys}
-          {traits}
-          {onTraits}
           {lockedProviderId}
           {folderName}
           {projectDefaultKey}

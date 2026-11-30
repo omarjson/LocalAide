@@ -2,18 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelChoice } from "../../src/lib/api/bindings.ts";
 import { loadRecentModels, recordRecentModel, recentModels, saveRecentModels, MAX_RECENT_MODELS } from "../../src/lib/recentModels.ts";
-import {
-  anyTraitSet,
-  loadModelTraits,
-  maxTokensOptionId,
-  saveModelTraits,
-  serviceTierOptionId,
-  setModelTraits,
-  supportsServiceTier,
-  temperatureOptionId,
-  traitsFor,
-  NO_TRAITS,
-} from "../../src/lib/modelTraits.ts";
 import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault } from "../../src/lib/projectDefaults.ts";
 import { shortName, splitLegacy } from "../../src/lib/modelPicker.ts";
 
@@ -84,47 +72,6 @@ test("recents: only still-listed models, in recency order", () => {
     ["local:a", "local:b"],
   );
   assert.deepEqual(recentModels(null, ["local:a"]), []);
-});
-
-test("traits: unset reads as all-auto; bad values are dropped", () => {
-  withFakeStorage(() => {
-    assert.deepEqual(traitsFor({}, "local:a"), NO_TRAITS);
-    localStorage.setItem(
-      "localaide-model-traits",
-      JSON.stringify({ "local:a": { temperature: 9, max_tokens: "lots", service_tier: "warp" } }),
-    );
-    assert.deepEqual(loadModelTraits()["local:a"], NO_TRAITS);
-    localStorage.setItem("localaide-model-traits", JSON.stringify({ "local:a": { temperature: 0.2, service_tier: "flex" } }));
-    assert.deepEqual(loadModelTraits()["local:a"], { temperature: 0.2, max_tokens: null, service_tier: "flex" });
-  });
-});
-
-test("traits: setting one clears the entry when everything is auto again", () => {
-  const one = setModelTraits({}, "local:a", { temperature: 0.7 });
-  assert.equal(one["local:a"].temperature, 0.7);
-  assert.equal(anyTraitSet(one["local:a"]), true);
-  const cleared = setModelTraits(one, "local:a", { temperature: null });
-  assert.equal(cleared["local:a"], undefined);
-  assert.equal(anyTraitSet(NO_TRAITS), false);
-});
-
-test("traits: option ids resolve saved values; service tier is cloud-only", () => {
-  assert.equal(temperatureOptionId(0.2), "precise");
-  assert.equal(temperatureOptionId(null), "auto");
-  assert.equal(temperatureOptionId(0.5), "auto");
-  assert.equal(maxTokensOptionId(2048), "2048");
-  assert.equal(serviceTierOptionId("flex"), "flex");
-  assert.equal(serviceTierOptionId(null), "auto");
-  assert.equal(supportsServiceTier(model("cp-1:gpt-5")), true);
-  assert.equal(supportsServiceTier(model("local:qwen")), false);
-  assert.equal(supportsServiceTier(null), false);
-});
-
-test("traits: save/load round-trips", () => {
-  withFakeStorage(() => {
-    saveModelTraits({ "local:a": { temperature: 1, max_tokens: 1024, service_tier: null } });
-    assert.deepEqual(loadModelTraits()["local:a"], { temperature: 1, max_tokens: 1024, service_tier: null });
-  });
 });
 
 test("project defaults: set, read, and clear per folder", () => {

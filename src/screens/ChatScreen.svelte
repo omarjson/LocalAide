@@ -36,7 +36,6 @@
   import { greetingAt, workedToday } from "../lib/greeting";
   import { loadLastUsedModel, resolveNewChatModel, saveLastUsedModel } from "../lib/lastModel";
   import { loadRecentModels, recordRecentModel, saveRecentModels } from "../lib/recentModels";
-  import { loadModelTraits, saveModelTraits, setModelTraits, traitsFor, type ModelTraits } from "../lib/modelTraits";
   import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault, type ProjectDefault } from "../lib/projectDefaults";
   import { pendingSnapshot, takePendingSnapshot } from "../lib/snapshots.svelte";
   import { providerKey, resolveChoreModel } from "../lib/modelPicker";
@@ -225,8 +224,6 @@
   let lastUsedKey = $state<string | null>(loadLastUsedModel());
   // Recently used models, most recent first, for the picker's Recent section.
   let recentKeys = $state<string[]>(loadRecentModels());
-  // Per-model traits (temperature, max tokens, service tier), by picker key.
-  let traitsMap = $state<Record<string, ModelTraits>>(loadModelTraits());
   // Per-project defaults (model + effort), by folder path.
   let projectDefaults = $state<Record<string, ProjectDefault>>(loadProjectDefaults());
   let modelNotice = $state<string | null>(null);
@@ -275,8 +272,6 @@
   const mentionChoices = $derived(
     !choices || !lockedProviderId ? choices : { ...choices, models: choices.models.filter((m) => providerKey(m) === lockedProviderId) },
   );
-  // The active model's traits, for the picker's Traits section and the send.
-  const activeTraits = $derived(activeChoice ? traitsFor(traitsMap, activeChoice.key) : null);
   // Whether a local model is loaded in the engine right now.
   let engineLoaded = $state(false);
   let chatError = $state<string | null>(null);
@@ -1494,10 +1489,8 @@
           model,
           thread_id: activeThreadId,
           system_prompt: requestSystemPrompt,
-          // The active model's traits override the chat's own settings.
-          temperature: activeTraits?.temperature ?? temperature,
-          max_tokens: activeTraits?.max_tokens ?? maxTokens,
-          service_tier: activeTraits?.service_tier ?? undefined,
+          temperature,
+          max_tokens: maxTokens,
           mode,
           use_web: webAvailable && useWeb,
           use_recall: recallAvailable && useRecall,
@@ -1981,12 +1974,6 @@
       const stale = choices?.groups.find((g) => g.needs_refresh && g.provider_id === activeChoice?.provider_id);
       if (stale) await refreshProvider(stale.provider_id);
     })();
-  };
-
-  const setTraits = (patch: Partial<ModelTraits>) => {
-    if (!activeChoice) return;
-    traitsMap = setModelTraits(traitsMap, activeChoice.key, patch);
-    saveModelTraits(traitsMap);
   };
 
   // Fanout: one prompt to several picker models, each answer in its own thread.
@@ -2559,8 +2546,6 @@
     onToggleFavorite={(key) => void toggleFavorite(key)}
     onRefreshProvider={(id) => void refreshProvider(id)}
     recentKeys={recentKeys}
-    traits={activeTraits}
-    onTraits={setTraits}
     lockedProviderId={lockedProviderId}
     folderName={activeFolder ? folderName(activeFolder) : null}
     projectDefaultKey={activeFolder ? (projectDefaults[activeFolder]?.model_key ?? null) : null}

@@ -101,6 +101,30 @@
   /* Ambient loops (shimmer, progress, live dots) are slower than an
      interaction but still derive from --dur-slow, so one dial tunes them. */
   --dur-loop: calc(var(--dur-slow) * 5.5);
+
+  /* Material Design 3 / web.dev foundations. Spacing is a 4px grid. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  /* Type scale (M3 roles): label, body, title, headline. */
+  --type-label: 0.8125rem;
+  --type-body: 0.9375rem;
+  --type-title: 1.125rem;
+  --type-headline: 1.5rem;
+  /* Elevation levels 1 to 3 (M3): a key shadow plus a soft ambient one. */
+  --elev-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+  --elev-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+  --elev-3: 0 4px 8px 3px rgb(0 0 0 / 0.15), 0 1px 3px rgb(0 0 0 / 0.3);
+  /* State layers (M3): the overlay opacity on hover, focus and press. */
+  --state-hover: 0.08;
+  --state-focus: 0.1;
+  --state-pressed: 0.12;
+  /* Touch targets: 44px where the pointer is coarse (web.dev, WCAG 2.5.8). */
+  --target-min: 2.75rem;
 }
 /* Light: GOAT paper. White canvas, #f7f7f7 sidebar, #ececec hairlines and
  * ink near-black text. Contrast on ink-950 (#f7f7f7) / ink-900 (#ffffff):
@@ -409,6 +433,43 @@ select option {
 }
 .btn-ink:hover {
   background: var(--color-ink-50);
+}
+
+/* State layer (M3): a currentColor overlay that lifts on hover, focus and
+ * press without changing the control's own colours. Add class="state-layer". */
+.state-layer {
+  position: relative;
+  isolation: isolate;
+}
+.state-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .state-layer:hover:not(:disabled)::before {
+    opacity: var(--state-hover);
+  }
+}
+.state-layer:focus-visible::before {
+  opacity: var(--state-focus);
+}
+.state-layer:active:not(:disabled)::before {
+  opacity: var(--state-pressed);
+}
+
+/* Touch targets: controls grow to 44px for a finger, stay compact for a mouse. */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: var(--target-min);
+    min-width: var(--target-min);
+  }
 }
 
 /* Shared entrance for raised panels: a short fade and lift on the base
