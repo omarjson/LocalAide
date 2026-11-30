@@ -182,3 +182,8 @@ A running log of spec-driven work. Each entry names the change and the Kiro arti
 - **Cleanup and cards (`5b6a33a`):** stray `cmdlist.txt`, `scripts/extract-commands.mjs` and an empty `LocalAide` gitlink removed; long text in provider cards wraps.
 - **Steering and hook:** `structure.md` and `tech.md` corrected to the Tauri plus Node sidecar tree; new `design-audit.md` steering and a web-design-guidelines hook on Svelte edits.
 - **Not verified:** Rust (no toolchain here, CI is the gate), any rendered layout (no browser), the macOS window on a real Mac. No push, tag or release.
+
+## 2026-11-29 — 0.2.6 bug-fix round: paste and sidecar resilience
+
+- **Kiro artifact:** `.kiro/specs/fix-0-2-6-paste-and-sidecar/` (requirements, design, tasks).
+- **What changed:** an Edit menu so Cmd+V works in the Tauri shell; process-level fault handlers and spawn `error` listeners in the sidecar; a Rust supervisor that health-checks and restarts the sidecar, a `localaide:backend-state` event with a Restart backend banner, and a `sidecar.log` in the app data folder; the sidecar smoke test now injects faults and checks the restart contract. Rust was not compiled in the session; CI on the pull request is the gate.

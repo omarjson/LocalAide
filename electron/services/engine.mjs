@@ -257,6 +257,12 @@ export async function loadEngine({ modelPath, context = 8192, mmproj = null }) {
     windowsHide: true,
   });
 
+  // A binary that cannot run (wrong CPU architecture, missing exec bit,
+  // blocked by Gatekeeper) reports through an "error" event. Without a
+  // listener Node throws it as an uncaught exception, which used to take the
+  // whole sidecar down with it. The wait loop below sees the dead child.
+  child.on("error", (e) => log("warn", "engine did not start", String(e)));
+  logStream.on("error", (e) => log("warn", "engine log not writable", String(e)));
   child.stdout.on("data", (chunk) => logStream?.write(chunk));
   child.stderr.on("data", (chunk) => logStream?.write(chunk));
   child.on("exit", (code, signal) => {

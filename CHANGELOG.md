@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Command+V (and Cut, Copy, Select All, Undo) work again on macOS.** The Tauri menu had no Edit menu, and the macOS webview gets those shortcuts only from it. Added Edit with Undo and Redo (macOS), Cut, Copy, Paste and Select All.
+- **The backend no longer dies silently.** The sidecar logs and survives uncaught exceptions and unhandled rejections. A `llama-server` binary that cannot start (the engine, embedding and rerank spawns had no `error` listener) no longer takes the whole backend down, and the reranker no longer fails on an undefined helper.
+- **The shell restarts a dead backend.** It checks `/health` every 5 seconds and restarts the sidecar with backoff (up to 5 tries), then shows a banner with a Restart backend button instead of failing every request forever.
+- **A crash leaves a log.** The backend's output is written to `~/.aiassistant/logs/sidecar.log` (or under `LOCALAIDE_HOME`).
+- **Known limit:** a chat or other stream open on the old backend ends without an error frame when the backend restarts; the banner shows and the user sends the message again. The event stream now reconnects within 5 seconds (was 30), and the sidecar answers malformed HTTP requests with `clientError` instead of dropping them. A repeating fault (more than 5 in 60 seconds) makes the sidecar exit so the shell restarts it clean.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed

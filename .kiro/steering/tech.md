@@ -29,6 +29,12 @@ Everything sits under `~/.aiassistant/` (config, `models/`, `memory/`, `conversa
 - `make all` runs check, fmt, lint, test and smoke. `make release` builds installers locally (see `docs/release.md`).
 - Some sandboxes lack cargo and Tauri. Then CI on the pull request is the Rust gate; never say Rust is verified unless it ran.
 
+## Backend supervision and logs
+
+- The Tauri shell health-checks the sidecar (`GET /health`) and restarts it with backoff (`spawn_supervisor` in `src-tauri/src/lib.rs`). State reaches the UI as the `localaide:backend-state` event; `backend_status` and `restart_backend` are native-only commands.
+- The sidecar's stdout and stderr go to `~/.aiassistant/logs/sidecar.log`. Ask for it when a user reports the backend stopping.
+- Every `spawn()` in `electron/` needs an `"error"` listener. An unhandled one is an uncaught exception.
+
 ## Conventions
 
 - **Typed IPC only.** Every command has a typed client call in `src/lib/api/client.ts` and DTOs in `src/lib/api/bindings.ts`. `tests/unit` has tests that pin the IPC surface; keep them green.

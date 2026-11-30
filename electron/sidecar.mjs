@@ -35,6 +35,7 @@
 //                  for the parent to parse.
 //   Port: LOCALAIDE_SIDECAR_PORT, or --port N, or 0 (OS-assigned).
 //   Shutdown: SIGTERM / SIGINT close the server and exit 0.
+//   Faults: uncaughtException / unhandledRejection are logged and survived.
 //
 // Run: `node electron/sidecar.mjs` (no build step, no dependencies beyond
 // Node 24 built-ins). Data lives wherever LOCALAIDE_HOME points, same as
@@ -42,6 +43,9 @@
 
 import { register } from "node:module";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
 
 register(new URL("./electron-stub-loader.mjs", import.meta.url));
 
@@ -49,6 +53,7 @@ register(new URL("./electron-stub-loader.mjs", import.meta.url));
 // (via assist/attach) imports "electron".
 const { registerCommands } = await import("./ipc.mjs");
 const { bus } = await import("./core/channels.mjs");
+const { log: appLog } = await import("./core/log.mjs");
 const { appVersion } = await import("./services/updates.mjs");
 
 const VERSION = appVersion();
@@ -56,6 +61,38 @@ const STARTED_AT = Date.now();
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 
 const log = (...parts) => console.error("[sidecar]", ...parts);
+
+// ---- Last-resort handlers --------------------------------------------------
+// Anything thrown outside the guarded invoke path (a child process "error"
+// event nobody listened for, a rejected promise nobody awaited, a timer
+// callback) used to end the whole Node process silently, and the shell then
+// failed every invoke forever. Log it with the stack and keep serving a
+// one-off fault. Node warns that state may be inconsistent after an uncaught
+// exception (the engine, embedding and rerank modules keep module-level
+// process state), so a repeating fault is not "safe to keep alive": more than
+// FAULT_LIMIT faults inside FAULT_WINDOW_MS exits non-zero and lets the shell
+// respawn us clean.
+const FAULT_LIMIT = 5;
+const FAULT_WINDOW_MS = 60_000;
+const faultTimes = [];
+function noteFault(kind, error) {
+  const detail = error?.stack || String(error);
+  log(`${kind}:`, detail);
+  try {
+    appLog("error", `sidecar ${kind}`, detail.slice(0, 2000));
+  } catch {
+    /* logging must never throw from inside a fault handler */
+  }
+  const now = Date.now();
+  faultTimes.push(now);
+  while (faultTimes.length && now - faultTimes[0] > FAULT_WINDOW_MS) faultTimes.shift();
+  if (faultTimes.length > FAULT_LIMIT) {
+    log(`more than ${FAULT_LIMIT} faults in ${FAULT_WINDOW_MS / 1000}s, exiting so the shell can restart the backend.`);
+    process.exit(1);
+  }
+}
+process.on("uncaughtException", (e, origin) => noteFault(`uncaughtException (${origin})`, e));
+process.on("unhandledRejection", (reason) => noteFault("unhandledRejection", reason));
 
 // ---- Dispatch: reuse registerCommands verbatim ---------------------------
 // registerCommands only uses `ipc.handle` to receive the handler, and only
@@ -173,6 +210,16 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    // Test hook, off unless the smoke test sets LOCALAIDE_SIDECAR_FAULTS=1:
+    // raises the faults the process-level handlers exist for.
+    if (process.env.LOCALAIDE_SIDECAR_FAULTS === "1" && req.method === "POST" && url.pathname === "/__fault") {
+      const kind = url.searchParams.get("kind");
+      if (kind === "throw") setTimeout(() => { throw new Error("injected uncaught exception"); }, 0);
+      else if (kind === "reject") Promise.reject(new Error("injected unhandled rejection"));
+      else if (kind === "spawn") spawn(path.join(os.tmpdir(), "localaide-no-such-binary"), []); // emits an unhandled "error" event
+      sendJson(res, 200, { ok: true, result: kind });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/invoke") {
       let raw;
       try {
@@ -242,8 +289,17 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
 server.on("error", (e) => {
+  if (server.listening) {
+    // A server-level error after startup must not end the backend.
+    noteFault("server error", e);
+    return;
+  }
   log("failed to start:", e?.stack || e);
   process.exit(1);
+});
+server.on("clientError", (_e, socket) => {
+  if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+  else socket.destroy();
 });
 
 server.listen(requestedPort(), "127.0.0.1", () => {

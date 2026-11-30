@@ -78,6 +78,8 @@ export async function startEmbeddingEngine(modelId) {
     ["-m", file, "--embedding", "--host", "127.0.0.1", "--port", String(port)],
     { cwd: undefined, env: { ...process.env, LLAMA_API_KEY: apiKey }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
   );
+  // An unrunnable binary emits "error"; unhandled, it would kill the sidecar.
+  child.on("error", (e) => log("warn", "embedding engine did not start", String(e)));
   child.on("exit", () => {
     if (running?.child === child) running = null;
   });

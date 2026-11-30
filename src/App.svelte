@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { popoutChat, splashClose } from "./lib/platform/tauri";
+  import { BACKEND_STATE_EVENT, backendStatus, popoutChat, restartBackend, splashClose, type BackendInfo } from "./lib/platform/tauri";
   import { platform } from "./lib/platform";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
@@ -572,6 +572,27 @@
     }
   };
 
+  // The backend process (Tauri shell only). The shell restarts it when it
+  // dies; this shows what is happening and offers a manual restart.
+  let backend = $state<BackendInfo | null>(null);
+  let backendRestarting = $state(false);
+  const onBackendState = (next: BackendInfo) => {
+    const wasDown = backend !== null && backend.state !== "ready";
+    backend = next;
+    if (wasDown && next.state === "ready") showToast("The backend is running again.", "info");
+  };
+  const restartBackendNow = async () => {
+    if (backendRestarting) return;
+    backendRestarting = true;
+    try {
+      onBackendState((await restartBackend()) ?? { state: "ready", message: null, restarts: 0, log_path: "" });
+    } catch (e) {
+      showToast(`Could not restart the backend: ${errorMessage(e)}`, "error");
+    } finally {
+      backendRestarting = false;
+    }
+  };
+
   onMount(() => {
     // The app has mounted: the boot splash (Tauri shell only) can go.
     splashClose();
@@ -674,12 +695,24 @@
       showToast(`Something went wrong: ${errorMessage(e.reason)}`, "error");
     };
 
+    let unlistenBackend: (() => void) | null = null;
+    let unmounted = false;
+    void backendStatus().then((info) => {
+      if (info && !unmounted) backend = info;
+    });
+    void listen<BackendInfo>(BACKEND_STATE_EVENT, (event) => onBackendState(event.payload)).then((off) => {
+      if (unmounted) off();
+      else unlistenBackend = off;
+    });
+
     window.addEventListener("keydown", onKey);
     window.addEventListener("localaide:menu-action", onMenuAction);
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
 
     return () => {
+      unmounted = true;
+      unlistenBackend?.();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("localaide:menu-action", onMenuAction);
       window.removeEventListener("error", onError);
@@ -924,6 +957,15 @@
     </div>
   </section>
   </div>
+
+  {#if backend && (backend.state === "restarting" || backend.state === "failed")}
+    <div role="alert" class="shrink-0 flex flex-wrap items-center gap-3 border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+      <span class="font-medium">{backend.state === "restarting" ? "The backend stopped and is restarting." : "The backend stopped and could not be restarted."}</span>
+      {#if backend.message}<span class="text-rose-200/80">{backend.message}</span>{/if}
+      {#if backend.log_path}<span class="text-rose-200/80">Log: <span class="font-mono select-text">{backend.log_path}</span></span>{/if}
+      <button type="button" onclick={() => void restartBackendNow()} disabled={backendRestarting} class="ml-auto rounded border border-rose-400/40 px-2 py-1 font-medium hover:bg-rose-500/20 disabled:opacity-50">{backendRestarting ? "Restarting…" : "Restart backend"}</button>
+    </div>
+  {/if}
 
   {#if !popoutMode}
   <footer class="h-7 shrink-0 flex items-center gap-5 border-t border-ink-800 px-4 text-xs text-ink-600 bg-ink-950" aria-label="Status">
