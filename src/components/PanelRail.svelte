@@ -9,6 +9,7 @@
   import type { Citation, MessagePart, Skill, TodoItem } from "../lib/api/bindings";
   import type { ContextSegment, ContextUsage } from "../lib/contextUsage";
   import { dur, motion } from "../lib/motion";
+  import ResizeHandle from "./ResizeHandle.svelte";
 
   type ToolPart = Extract<MessagePart, { type: "tool" }>;
 
@@ -32,18 +33,26 @@
     onSkill: (name: string) => void;
     onCompact: () => void;
     onClose: () => void;
+    /** Width in px; drag the handle on the rail's left edge to change it. */
+    width?: number;
+    minWidth?: number;
+    maxWidth?: number;
+    onResize?: (width: number) => void;
+    onResizeEnd?: (width: number) => void;
   }
 
-  let { sources, skills, todos, subagents, startedAt, toolRounds, live, usage, segments = [], cacheRate = null, cacheRateAverage = null, autoCompactAt, onAsk, onSkill, onCompact, onClose }: Props = $props();
+  let { sources, skills, todos, subagents, startedAt, toolRounds, live, usage, segments = [], cacheRate = null, cacheRateAverage = null, autoCompactAt, onAsk, onSkill, onCompact, onClose, width = 288, minWidth = 240, maxWidth = 520, onResize, onResizeEnd }: Props = $props();
 
   const busy = $derived(live || (todos?.length ?? 0) > 0 || subagents.length > 0 || startedAt !== null);
 </script>
 
 <aside
   aria-label="Chat panels"
-  class="absolute bottom-0 right-0 top-14 z-10 hidden w-72 flex-col border-l border-ink-800 bg-ink-950/95 lg:flex"
+  style={`width:${width}px`}
+  class="absolute bottom-0 right-0 top-14 z-10 hidden flex-col border-l border-ink-800 bg-ink-950/95 lg:flex"
   in:fly={{ x: 24, duration: dur(motion.base), easing: motion.enter }}
 >
+  <ResizeHandle {width} min={minWidth} max={maxWidth} edge="left" label="Resize the chat panels" onResize={(w) => onResize?.(w)} onCommit={(w) => onResizeEnd?.(w)} />
   <div class="flex shrink-0 items-center justify-between border-b border-ink-800 px-4 py-2.5">
     <h2 class="text-sm font-semibold text-ink-100">Chat panels</h2>
     <button type="button" aria-label="Hide the panels" onclick={onClose} class="chat-icon-btn"><Icon name="close" class="h-4 w-4" /></button>

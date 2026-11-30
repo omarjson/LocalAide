@@ -22,7 +22,6 @@
     TodoItem,
   } from "../lib/api/bindings";
   import type { ContextSegment, ContextUsage } from "../lib/contextUsage";
-  import type { ModelTraits } from "../lib/modelTraits";
   import ChatInput, { type ToolServer } from "./ChatInput.svelte";
   import ContextMeter from "./ContextMeter.svelte";
   import ModelPicker from "./ModelPicker.svelte";
@@ -37,6 +36,8 @@
   interface Props {
     run: ChatRunState;
     railOpen: boolean;
+    /** Width of the open side rail in px, so the composer clears it. */
+    railWidth?: number;
     chatWidth: string;
     userScrolledUp: boolean;
     chatError: string | null;
@@ -117,9 +118,6 @@
     onEffortChange: (effort: string) => void;
     /** Picker keys, most recent first, for the Recent section. */
     recentKeys: string[];
-    /** The active model's traits, and the setter for them. */
-    traits: ModelTraits | null;
-    onTraits: (patch: Partial<ModelTraits>) => void;
     /** A started chat is bound to its provider; other providers are disabled. */
     lockedProviderId: string | null;
     /** The project folder this chat works in, for its per-project default. */
@@ -146,6 +144,7 @@
   let {
     run,
     railOpen,
+    railWidth = 288,
     chatWidth,
     userScrolledUp,
     chatError = $bindable(),
@@ -223,8 +222,6 @@
     onChangeApprovalMode,
     onEffortChange,
     recentKeys,
-    traits,
-    onTraits,
     lockedProviderId,
     folderName,
     projectDefaultKey,
@@ -242,7 +239,7 @@
   }: Props = $props();
 </script>
 
-<div class={`shrink-0 bg-gradient-to-t from-ink-900 via-ink-900 to-ink-900/0 px-3 pb-3 pt-2 transition-[padding] duration-200 md:px-6 ${railOpen ? "lg:pr-[19.5rem]" : ""}`}>
+<div style={railOpen ? `--rail-w:${railWidth}px` : undefined} class={`shrink-0 bg-gradient-to-t from-ink-900 via-ink-900 to-ink-900/0 px-3 pb-3 pt-2 transition-[padding] duration-200 md:px-6 ${railOpen ? "lg:pr-[calc(var(--rail-w)+1.5rem)]" : ""}`}>
   <div class={`relative mx-auto ${chatWidth}`}>
     {#if userScrolledUp}
       <button
@@ -395,8 +392,6 @@
           onManageProviders={moduleOn("online") ? onOpenAddProvider : undefined}
           onGetModels={onGetModels}
           {recentKeys}
-          {traits}
-          {onTraits}
           {lockedProviderId}
           {folderName}
           {projectDefaultKey}

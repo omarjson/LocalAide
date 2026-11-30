@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { popoutChat, splashClose } from "./lib/platform/tauri";
+  import { platform } from "./lib/platform";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
@@ -14,6 +15,10 @@
   import { requestSettings, screenRequest } from "./lib/nav.svelte";
   import { loadDev, moduleOn, activeEffectFlags } from "./lib/dev.svelte";
   import { SCREEN_REGISTRY, screenForKey, type ScreenId } from "./lib/screens";
+  import { MORE_SCREEN_IDS } from "./lib/screens";
+  import ResizeHandle from "./components/ResizeHandle.svelte";
+  import { loadWidth, saveWidth } from "./lib/resize";
+  import { popover } from "./lib/actions/popover";
   import { loadVoice } from "./lib/voice.svelte";
   import { refreshShare, share } from "./lib/share.svelte";
   import { DEFAULT_SHORTCUTS, resolveShortcutCommand, whenMatches, type ShortcutContext } from "./lib/shortcuts";
@@ -131,6 +136,28 @@
       // Storage can be unavailable; the choice still applies now.
     }
   };
+  // The sidebar's width: drag the handle on its edge (or use the arrow keys
+  // on it). Remembered for the next launch.
+  const SIDEBAR_WIDTH_KEY = "localaide-sidebar-width";
+  const SIDEBAR_MIN = 200;
+  const SIDEBAR_MAX = 420;
+  let sidebarWidth = $state(loadWidth(SIDEBAR_WIDTH_KEY, 256, SIDEBAR_MIN, SIDEBAR_MAX));
+  let sidebarDragging = $state(false);
+  // The mobile drawer starts under the chrome. macOS draws no header, only
+  // the tab row, which shows on the chat screen when tabs exist.
+  const chromeRow = $derived(platform() !== "mac" || (screen === "chat" && chats.tabs.length > 0));
+  const drawerTop = $derived(chromeRow ? "top-10" : "top-0");
+  // Screens that are not in the sidebar's main list live in its More menu.
+  let moreOpen = $state(false);
+  const moreItems: { id: NavId; label: string; icon: IconName }[] = [
+    ...SCREEN_REGISTRY.filter((s) => (MORE_SCREEN_IDS as readonly string[]).includes(s.id)).map((s) => ({ id: s.id as NavId, label: s.label, icon: s.icon as IconName })),
+    { id: "skills", label: "Skills", icon: "skills" },
+    { id: "bots", label: "Bots", icon: "bot" },
+    { id: "pullrequests", label: "Source control", icon: "git" },
+    { id: "decisions", label: "Decisions", icon: "inbox" },
+  ];
+  const moreVisible = $derived(moreItems.some((i) => navVisible(i.id)));
+  const moreActive = $derived(moreItems.some((i) => i.id === screen));
   // Narrow labels only on large screens; the mobile drawer always shows them.
   const showLabels = $derived(!collapsed || mobileNav);
   const navVisible = (id: NavId): boolean =>
@@ -320,6 +347,8 @@
   // The model engine downloads the first time a model loads.
   let engineDownload = $state<EngineDownloadEvent | null>(null);
   onMount(() => {
+    // Per-model traits were removed in 0.2.6; drop the orphaned overrides.
+    try { localStorage.removeItem("localaide-model-traits"); } catch { /* storage unavailable */ }
     let stop: (() => void) | undefined;
     let closed = false;
     void listen<EngineDownloadEvent>("engine-download", (event) => {
@@ -674,8 +703,8 @@
   />
   <div class="flex flex-1 min-h-0">
   {#if mobileNav}
-    <!-- Starts under the chrome bar (h-10), so the window buttons stay reachable. -->
-    <div role="presentation" class="fixed inset-x-0 bottom-0 top-10 z-30 bg-black/50 backdrop-blur-[2px] lg:hidden" in:fade={{ duration: dur(motion.base) }} out:fade={{ duration: dur(motion.fast) }} onclick={() => mobileNav = false}></div>
+    <!-- Starts under the chrome row (h-10) when one is drawn, so the window buttons stay reachable. -->
+    <div role="presentation" class={`fixed inset-x-0 bottom-0 ${drawerTop} z-30 bg-black/50 backdrop-blur-[2px] lg:hidden`} in:fade={{ duration: dur(motion.base) }} out:fade={{ duration: dur(motion.fast) }} onclick={() => mobileNav = false}></div>
   {/if}
   <!-- The title bar above carries no logo or name (on macOS it is just
        the traffic lights and the drag area), so the sidebar starts with
@@ -683,12 +712,25 @@
        title bar rather than over it. A pop-out window shows one chat and
        no sidebar at all. -->
   {#if !popoutMode}
-  <aside class={`fixed lg:relative top-10 bottom-0 lg:top-auto lg:bottom-auto left-0 z-40 shrink-0 bg-ink-950 border-r border-edge lg:border-r-0 flex flex-col px-1.5 pb-1.5 pt-2 transition-[transform,width] duration-300 ease-out w-64 ${collapsed ? 'lg:w-[60px]' : 'lg:w-64'} ${mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`} aria-label="Main navigation">
+  <aside class={`fixed lg:relative ${drawerTop} bottom-0 lg:top-auto lg:bottom-auto left-0 z-40 shrink-0 bg-ink-950 border-r border-edge lg:border-r-0 flex flex-col px-1.5 pb-1.5 pt-2 ${sidebarDragging ? '' : 'transition-[transform,width] duration-300 ease-out'} w-64 ${collapsed ? 'lg:w-[60px]' : 'lg:w-[var(--sidebar-w)]'} ${mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`} style={`--sidebar-w:${sidebarWidth}px`} aria-label="Main navigation">
     <div class="lg:hidden flex h-9 shrink-0 items-center justify-end px-1">
       <button aria-label="Close navigation" onclick={() => mobileNav = false} class="p-2 rounded-md hover:bg-veil/5"><Icon name="close" class="w-4 h-4" /></button>
     </div>
-    {#if showLabels}
-      <div class="mx-0.5 mb-1.5 flex h-8 shrink-0 items-center gap-2 px-2.5 text-ink-50">
+    <!-- Top row: the collapse button comes first, then the name and the
+         activity switch. -->
+    <div class={`mb-1.5 flex h-8 shrink-0 items-center ${showLabels ? "mx-0.5 gap-1.5 px-1" : "justify-center"} text-ink-50`}>
+      <button
+        type="button"
+        onclick={toggleSidebar}
+        aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"}
+        title={collapsed ? `Expand the sidebar (${mod}B)` : `Collapse the sidebar (${mod}B)`}
+        aria-expanded={!collapsed}
+        data-nav="collapse"
+        class="hidden lg:grid h-7 w-7 shrink-0 place-items-center rounded-md text-ink-400 transition-colors hover:bg-veil/5 hover:text-ink-100"
+      >
+        <Icon name="sidebar" class={`w-[18px] h-[18px] shrink-0 transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} />
+      </button>
+      {#if showLabels}
         <LogoMark class="h-4 w-4 shrink-0" />
         <span class="text-[13px] font-bold uppercase leading-none tracking-[0.04em]">LocalAide</span>
         <button
@@ -701,12 +743,8 @@
         >
           <Icon name="bell" class="h-4 w-4" />
         </button>
-      </div>
-    {:else}
-      <div class="mb-1.5 flex h-8 shrink-0 items-center justify-center text-ink-50" title="LocalAide">
-        <LogoMark class="h-4 w-4" />
-      </div>
-    {/if}
+      {/if}
+    </div>
     {#if showLabels}
       <button
         type="button"
@@ -729,7 +767,7 @@
     {/if}
     {#snippet navItem(id: NavId, label: string, icon: IconName)}
       <button
-        onclick={() => navigate(id)}
+        onclick={() => { moreOpen = false; navigate(id); }}
         data-nav={id}
         aria-current={screen === id ? "page" : undefined}
         aria-label={showLabels ? undefined : label}
@@ -740,14 +778,10 @@
         {#if showLabels}<span class="truncate">{label}</span>{/if}
       </button>
     {/snippet}
-    <nav class="flex-1 overflow-y-auto overflow-x-hidden space-y-0.5 pt-1" aria-label="Screens">
-      {#each SCREEN_REGISTRY as s (s.id)}
-        {#if s.id !== "settings" && navVisible(s.id)}{@render navItem(s.id, s.label, s.icon)}{/if}
-      {/each}
-      {#if navVisible("skills")}{@render navItem("skills", "Skills", "skills")}{/if}
-      {#if navVisible("bots")}{@render navItem("bots", "Bots", "bot")}{/if}
-      {#if navVisible("pullrequests")}{@render navItem("pullrequests", "Source control", "git")}{/if}
-      {#if navVisible("decisions")}{@render navItem("decisions", "Decisions", "inbox")}{/if}
+    <nav class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pt-1" aria-label="Screens">
+      <div class="space-y-0.5">
+        {#if navVisible("search")}{@render navItem("search", "Search", "search")}{/if}
+      </div>
       {#if showLabels && screen !== "setup"}
         <div class="mt-2 border-t border-ink-800">
           {#if activityView}
@@ -759,19 +793,58 @@
       {/if}
     </nav>
     <div class="shrink-0 space-y-0.5 pt-1.5 border-t border-ink-800">
+      <!-- Every other screen lives in this menu, so each one stays one click away. -->
+      {#if moreVisible}
+      <div class="relative" use:popover={{ open: moreOpen, onClose: () => (moreOpen = false) }}>
+        <button
+          type="button"
+          onclick={() => (moreOpen = !moreOpen)}
+          aria-expanded={moreOpen}
+          aria-haspopup="menu"
+          aria-label={showLabels ? undefined : "More screens"}
+          title={showLabels ? undefined : "More screens"}
+          data-nav="more"
+          class={`touch-target w-full flex items-center h-9 rounded-md text-sm text-left transition-colors ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center'} ${moreActive || moreOpen ? 'bg-veil/6 text-ink-50' : 'text-ink-400 hover:bg-veil/5 hover:text-ink-100'}`}
+        >
+          <Icon name="more" class="w-[18px] h-[18px] shrink-0" />
+          {#if showLabels}<span class="truncate">More</span>{/if}
+        </button>
+        {#if moreOpen}
+          <div role="menu" aria-label="More screens" class="surface-glass absolute bottom-full left-0 z-50 mb-1 max-h-[70vh] w-56 overflow-y-auto rounded-xl border border-ink-700 p-1.5 shadow-[var(--shadow-elev)]">
+            {#each moreItems as item (item.id)}
+              {#if navVisible(item.id)}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-popover-item
+                  data-nav={item.id}
+                  aria-current={screen === item.id ? "page" : undefined}
+                  onclick={() => { moreOpen = false; navigate(item.id); }}
+                  class={`touch-target flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors ${screen === item.id ? 'bg-veil/6 font-medium text-ink-50' : 'text-ink-300 hover:bg-veil/5 hover:text-ink-50'}`}
+                >
+                  <Icon name={item.icon} class="h-[18px] w-[18px] shrink-0" />
+                  <span class="truncate">{item.label}</span>
+                </button>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+      </div>
+      {/if}
       {@render navItem("settings", "Settings", "settings")}
-      <button
-        type="button"
-        onclick={toggleSidebar}
-        aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"}
-        title={collapsed ? "Expand the sidebar (Ctrl+B)" : "Collapse the sidebar (Ctrl+B)"}
-        aria-expanded={!collapsed}
-        class={`hidden lg:flex w-full items-center h-9 rounded-md text-sm text-ink-500 transition-colors hover:bg-veil/5 hover:text-ink-100 ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center'}`}
-      >
-        <Icon name="sidebar" class={`w-[18px] h-[18px] shrink-0 transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} />
-        {#if showLabels}<span>Collapse</span>{/if}
-      </button>
     </div>
+    {#if showLabels}
+      <ResizeHandle
+        width={sidebarWidth}
+        min={SIDEBAR_MIN}
+        max={SIDEBAR_MAX}
+        edge="right"
+        label="Resize the sidebar"
+        onResize={(w) => (sidebarWidth = w)}
+        onCommit={(w) => saveWidth(SIDEBAR_WIDTH_KEY, w)}
+        onDragChange={(d) => (sidebarDragging = d)}
+      />
+    {/if}
   </aside>
   {/if}
 

@@ -101,6 +101,14 @@
   /* Ambient loops (shimmer, progress, live dots) are slower than an
      interaction but still derive from --dur-slow, so one dial tunes them. */
   --dur-loop: calc(var(--dur-slow) * 5.5);
+
+  /* Material Design 3 foundations. */
+  /* State layers (M3): the overlay opacity on hover, focus and press. */
+  --state-hover: 0.08;
+  --state-focus: 0.1;
+  --state-pressed: 0.12;
+  /* Touch targets: 44px where the pointer is coarse (web.dev, WCAG 2.5.8). */
+  --target-min: 2.75rem;
 }
 /* Light: GOAT paper. White canvas, #f7f7f7 sidebar, #ececec hairlines and
  * ink near-black text. Contrast on ink-950 (#f7f7f7) / ink-900 (#ffffff):
@@ -409,6 +417,43 @@ select option {
 }
 .btn-ink:hover {
   background: var(--color-ink-50);
+}
+
+/* State layer (M3): a currentColor overlay that lifts on hover, focus and
+ * press without changing the control's own colours. Add class="state-layer". */
+.state-layer {
+  position: relative;
+  isolation: isolate;
+}
+.state-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .state-layer:hover:not(:disabled)::before {
+    opacity: var(--state-hover);
+  }
+}
+.state-layer:focus-visible::before {
+  opacity: var(--state-focus);
+}
+.state-layer:active:not(:disabled)::before {
+  opacity: var(--state-pressed);
+}
+
+/* Touch targets: controls grow to 44px for a finger, stay compact for a mouse. */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: var(--target-min);
+    min-width: var(--target-min);
+  }
 }
 
 /* Shared entrance for raised panels: a short fade and lift on the base

@@ -7,10 +7,10 @@
   // traffic lights, and the traffic lights already are the window controls,
   // so the menu would be redundant. The project name is gone from the bar.
   //
-  // macOS keeps its own traffic lights and hides the custom buttons. Its
-  // chat tabs live in a row of their own below the chrome, so they no
-  // longer crowd the title bar or the traffic lights. Windows and Linux
-  // keep the tabs in the chrome row, which already reads right there.
+  // macOS uses the native title bar (the shell stops drawing its own, so
+  // the traffic lights work), and this component draws no second bar there:
+  // only the chat tab row. Windows and Linux keep the tabs in the one
+  // custom chrome row.
   //
   // The chrome is a normal Mac title bar: flat, no stacked lines. Tabs
   // are flat pills (active one filled, the rest transparent), and the
@@ -102,6 +102,23 @@
     toggleMaximizeWindow();
   };
 
+  // The strip scrolls sideways when tabs overflow. The active tab (a new
+  // one included) is scrolled into view, so it is never hidden off-screen.
+  $effect(() => {
+    const key = activeKey;
+    void tabs.length;
+    if (!key || typeof document === "undefined") return;
+    queueMicrotask(() => {
+      const nodes = document.querySelectorAll<HTMLElement>("[data-tab-key]");
+      for (const node of nodes) {
+        if (node.dataset.tabKey === key) {
+          node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          break;
+        }
+      }
+    });
+  });
+
   onMount(() => {
     const current = getCurrentWindow();
     win = current;
@@ -129,13 +146,13 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -- Double-clicking
        empty chrome zooms the window, like a native title bar; the header
        itself is not interactive content. -->
+  {#if !isMac}
   <header
-    class={`chrome flex h-10 shrink-0 select-none items-center gap-2 border-ink-800 bg-ink-950 ${tabsBelow && visible && tabs.length > 0 ? "" : "border-b"} ${isMac ? "pl-[80px] pr-1.5" : "pl-3"}`}
+    class="chrome flex h-10 shrink-0 select-none items-center gap-2 border-b border-ink-800 bg-ink-950 pl-3"
     aria-label="Window and open chats"
     ondblclick={onChromeDblClick}
   >
-    {#if !isMac}
-      <div class="relative shrink-0">
+    <div class="relative shrink-0">
         <button
           type="button"
           class="logo-btn grid h-7 w-7 place-items-center rounded-md hover:bg-veil/10"
@@ -155,7 +172,6 @@
           </div>
         {/if}
       </div>
-    {/if}
 
     {#if !tabsBelow && visible && tabs.length > 0}
       {@render tabStrip()}
@@ -164,7 +180,6 @@
       <span class="min-w-0 flex-1" data-tauri-drag-region aria-hidden="true"></span>
     {/if}
 
-    {#if !isMac}
       <button type="button" class="win-btn" aria-label="Minimize the window" title="Minimize" onclick={minimizeWindow}>
         <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 12h14" /></svg>
       </button>
@@ -189,8 +204,8 @@
       <button type="button" class="win-btn win-close" aria-label="Close the window" title="Close" onclick={closeWindow}>
         <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
-    {/if}
   </header>
+  {/if}
 
   {#if tabsBelow && visible && tabs.length > 0}
     <div class="flex h-10 shrink-0 items-stretch gap-2 border-b border-ink-800 bg-ink-950 px-2">
@@ -207,6 +222,7 @@
   >
     {#each tabs as tab, i (tab.key)}
       <div
+        data-tab-key={tab.key}
         class={`tab group/tab flex h-8 max-w-52 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-sm transition-colors ${
           tab.key === activeKey
             ? "bg-ink-900 font-medium text-ink-50"

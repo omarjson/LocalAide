@@ -137,6 +137,12 @@ const wireWindow = (win) => {
   });
 };
 
+// Window frame options. On macOS the native title bar stays, so the traffic
+// lights work and the renderer draws no second bar. Elsewhere the renderer
+// draws the one title bar.
+const chromeOptions = () =>
+  process.platform === "darwin" ? {} : { frame: false, titleBarStyle: "hidden" };
+
 const createWindow = (splash = null) => {
   const saved = loadWindowState(screen.getAllDisplays().map((d) => d.bounds));
   const bounds = saved?.bounds ?? { width: 1024, height: 720 };
@@ -148,10 +154,9 @@ const createWindow = (splash = null) => {
     show: false,
     title: "LocalAide",
     backgroundColor: "#141414",
-    // The app draws its own chrome (TitleBar.svelte), like it did on Tauri.
-    frame: false,
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
-    trafficLightPosition: { x: 14, y: 14 },
+    // macOS keeps its native title bar (real traffic lights). Windows and
+    // Linux draw their own chrome (TitleBar.svelte), like it did on Tauri.
+    ...chromeOptions(),
     webPreferences: baseWebPreferences(0),
   };
   if (Number.isFinite(bounds.x)) options.x = bounds.x;
@@ -226,9 +231,7 @@ const createPopoutWindow = (threadId) => {
     show: false,
     title: "LocalAide",
     backgroundColor: "#141414",
-    frame: false,
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
-    trafficLightPosition: { x: 14, y: 14 },
+    ...chromeOptions(),
     webPreferences: baseWebPreferences(channelBase),
   });
   wireWindow(pop);

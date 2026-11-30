@@ -43,6 +43,9 @@ export const SCREEN_REGISTRY: readonly ScreenDef[] = [
   { id: "fleet", label: "Fleet", icon: "server", key: 9 },
 ] as const;
 
+/** Screens kept out of the sidebar's main list: they open from its More menu. */
+export const MORE_SCREEN_IDS: readonly ScreenId[] = ["memory", "models", "automations", "usage", "browser", "fleet"];
+
 export const SCREEN_IDS: readonly ScreenId[] = SCREEN_REGISTRY.map((s) => s.id);
 
 /** The screen bound to a number key, or undefined outside 1..8. */

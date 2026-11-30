@@ -6,6 +6,7 @@
   import { api, errorMessage } from "../lib/api/client";
   import { addQuestion, addSubagentStep, appendReasoning, appendText, effortLabel, finishTool, partsForSaving, setSkillChange, setTodos, setToolStatus, settleParts, startTool, textOf } from "../lib/chatParts";
   import PanelRail from "../components/PanelRail.svelte";
+  import { loadWidth, saveWidth } from "../lib/resize";
   import { chats, loadThreads as loadSavedChats, openChat } from "../lib/chats.svelte";
   import { dur, motion } from "../lib/motion";
   import { chatModes, dev, flag, moduleOn } from "../lib/dev.svelte";
@@ -35,7 +36,6 @@
   import { greetingAt, workedToday } from "../lib/greeting";
   import { loadLastUsedModel, resolveNewChatModel, saveLastUsedModel } from "../lib/lastModel";
   import { loadRecentModels, recordRecentModel, saveRecentModels } from "../lib/recentModels";
-  import { loadModelTraits, saveModelTraits, setModelTraits, traitsFor, type ModelTraits } from "../lib/modelTraits";
   import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault, type ProjectDefault } from "../lib/projectDefaults";
   import { pendingSnapshot, takePendingSnapshot } from "../lib/snapshots.svelte";
   import { providerKey, resolveChoreModel } from "../lib/modelPicker";
@@ -156,7 +156,9 @@
   const chatWidth = $derived(
     // Comfortable is GOAT's reading measure: 42rem. Wider is for tables and
     // long code, Full for side-by-side work.
-    chatWidthChoice === "cozy" ? "max-w-2xl" : chatWidthChoice === "wide" ? "max-w-5xl" : "max-w-none",
+    // Both measures are fluid: they follow the window, clamped so lines
+    // never get too short or too long.
+    chatWidthChoice === "cozy" ? "max-w-[min(100%,clamp(36rem,68vw,56rem))]" : chatWidthChoice === "wide" ? "max-w-[min(100%,clamp(48rem,88vw,96rem))]" : "max-w-none",
   );
 
   // Follow answers while streaming: keep the newest text in view unless you
@@ -222,8 +224,6 @@
   let lastUsedKey = $state<string | null>(loadLastUsedModel());
   // Recently used models, most recent first, for the picker's Recent section.
   let recentKeys = $state<string[]>(loadRecentModels());
-  // Per-model traits (temperature, max tokens, service tier), by picker key.
-  let traitsMap = $state<Record<string, ModelTraits>>(loadModelTraits());
   // Per-project defaults (model + effort), by folder path.
   let projectDefaults = $state<Record<string, ProjectDefault>>(loadProjectDefaults());
   let modelNotice = $state<string | null>(null);
@@ -272,8 +272,6 @@
   const mentionChoices = $derived(
     !choices || !lockedProviderId ? choices : { ...choices, models: choices.models.filter((m) => providerKey(m) === lockedProviderId) },
   );
-  // The active model's traits, for the picker's Traits section and the send.
-  const activeTraits = $derived(activeChoice ? traitsFor(traitsMap, activeChoice.key) : null);
   // Whether a local model is loaded in the engine right now.
   let engineLoaded = $state(false);
   let chatError = $state<string | null>(null);
@@ -367,6 +365,11 @@
       return true;
     }
   })());
+  // The rail's width: drag its left edge. Remembered across restarts.
+  const RAIL_WIDTH_KEY = "localaide-rail-width";
+  const RAIL_MIN = 240;
+  const RAIL_MAX = 520;
+  let railWidth = $state(loadWidth(RAIL_WIDTH_KEY, 288, RAIL_MIN, RAIL_MAX));
   const toggleRail = () => {
     railOpen = !railOpen;
     try {
@@ -1486,10 +1489,8 @@
           model,
           thread_id: activeThreadId,
           system_prompt: requestSystemPrompt,
-          // The active model's traits override the chat's own settings.
-          temperature: activeTraits?.temperature ?? temperature,
-          max_tokens: activeTraits?.max_tokens ?? maxTokens,
-          service_tier: activeTraits?.service_tier ?? undefined,
+          temperature,
+          max_tokens: maxTokens,
           mode,
           use_web: webAvailable && useWeb,
           use_recall: recallAvailable && useRecall,
@@ -1975,12 +1976,6 @@
     })();
   };
 
-  const setTraits = (patch: Partial<ModelTraits>) => {
-    if (!activeChoice) return;
-    traitsMap = setModelTraits(traitsMap, activeChoice.key, patch);
-    saveModelTraits(traitsMap);
-  };
-
   // Fanout: one prompt to several picker models, each answer in its own thread.
   let fanoutOpen = $state(false);
   let fanoutTargets = $state<ModelChoice[]>([]);
@@ -2291,6 +2286,11 @@
       onSkill={skillFromRail}
       onCompact={() => handleSlashCommand("compact")}
       onClose={toggleRail}
+      width={railWidth}
+      minWidth={RAIL_MIN}
+      maxWidth={RAIL_MAX}
+      onResize={(w) => (railWidth = w)}
+      onResizeEnd={(w) => saveWidth(RAIL_WIDTH_KEY, w)}
     />
   {/if}
 
@@ -2325,7 +2325,7 @@
        a live region, so tokens are not read out one by one. -->
   <p class="sr-only" aria-live="polite">{liveStatus}</p>
 
-  <div bind:this={scrollEl} onscroll={handleScroll} role="region" aria-label="Conversation" class={`relative min-h-0 flex-1 overflow-y-auto ${railOpen ? "lg:pr-72" : ""}`}>
+  <div bind:this={scrollEl} onscroll={handleScroll} role="region" aria-label="Conversation" style={railOpen ? `--rail-w:${railWidth}px` : undefined} class={`relative min-h-0 flex-1 overflow-y-auto ${railOpen ? "lg:pr-[var(--rail-w)]" : ""}`}>
     {#if messages.length === 0}
       <ChatEmptyState
         {chatWidth}
@@ -2470,6 +2470,7 @@
   <ChatComposer
     {run}
     {railOpen}
+    {railWidth}
     {chatWidth}
     {userScrolledUp}
     bind:chatError
@@ -2545,8 +2546,6 @@
     onToggleFavorite={(key) => void toggleFavorite(key)}
     onRefreshProvider={(id) => void refreshProvider(id)}
     recentKeys={recentKeys}
-    traits={activeTraits}
-    onTraits={setTraits}
     lockedProviderId={lockedProviderId}
     folderName={activeFolder ? folderName(activeFolder) : null}
     projectDefaultKey={activeFolder ? (projectDefaults[activeFolder]?.model_key ?? null) : null}
