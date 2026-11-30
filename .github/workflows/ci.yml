@@ -283,10 +283,13 @@ jobs:
           fi
 
       # The sidecar needs a Node runtime inside the app: fetch the
-      # standalone Node 24 binary for this runner and stage it as a
-      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      # standalone Node 24 binary for THIS TARGET and stage it as a
+      # bundled resource (also writes src-tauri/tauri.node.conf.json and
+      # the tauri.node.target.json stamp). The target matters: the macOS
+      # runners are arm64 while one bundle is x86_64, and fetching by
+      # host arch once shipped an arm64 Node inside the Intel DMG.
       - name: Fetch the bundled Node runtime
-        run: node scripts/ci/fetch-node-binary.mjs
+        run: node scripts/ci/fetch-node-binary.mjs --target ${{ matrix.target }}
 
       # A failed build emits its log tail as ::error annotations because
       # job logs need admin access while annotations are readable
@@ -319,6 +322,20 @@ jobs:
           for f in node electron/sidecar.mjs LICENSE; do
             test -f "$res/$f" || { echo "::error title=bundle::Missing in the .app bundle: $f"; exit 1; }
           done
+          # The bundled Node must match the TARGET cpu, not just exist: an
+          # arm64 Node in an x86_64 bundle (or vice versa) never starts —
+          # Rosetta only translates x86_64 -> arm64, never the reverse —
+          # and the app then closes with no window and no error. lipo
+          # reports the binary's real architecture; the stamp file the
+          # fetch step wrote records the archive that was staged.
+          case "${{ matrix.target }}" in
+            x86_64-*) want_arch=x86_64; want_node=darwin-x64 ;;
+            aarch64-*) want_arch=arm64; want_node=darwin-arm64 ;;
+          esac
+          got_arch=$(lipo -archs "$res/node")
+          [ "$got_arch" = "$want_arch" ] || { echo "::error title=bundle::Bundled node is $got_arch, not $want_arch for ${{ matrix.target }}."; exit 1; }
+          echo "Bundled node arch: $got_arch (target ${{ matrix.target }})"
+          grep -q "$want_node" src-tauri/tauri.node.target.json || { echo "::error title=bundle::Bundled Node archive does not match ${{ matrix.target }}."; exit 1; }
           dmg=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
           size=$(stat -f%z "$dmg")
           echo "DMG: $dmg ($(awk -v s="$size" 'BEGIN {printf "%.1f MB", s/1048576}'))"
@@ -392,10 +409,13 @@ jobs:
           fi
 
       # The sidecar needs a Node runtime inside the app: fetch the
-      # standalone Node 24 binary for this runner and stage it as a
-      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      # standalone Node 24 binary for THIS TARGET and stage it as a
+      # bundled resource (also writes src-tauri/tauri.node.conf.json and
+      # the tauri.node.target.json stamp). The target matters: the x64
+      # job runs on an x64 runner while the arm64 job runs on an ARM
+      # runner, and a fetch keyed by host arch would silently cross them.
       - name: Fetch the bundled Node runtime
-        run: node scripts/ci/fetch-node-binary.mjs
+        run: node scripts/ci/fetch-node-binary.mjs --target ${{ matrix.target }}
 
       # As on macOS, a failed build emits its log tail as ::error
       # annotations.
@@ -429,6 +449,15 @@ jobs:
             echo "::error title=bundle::Installer is only $size bytes — the bundled Node runtime is probably missing."
             exit 1
           fi
+          # The staged Node must be for THIS target's cpu: the stamp file
+          # the fetch step wrote records the archive that was staged;
+          # require it to name this target's arch.
+          case "${{ matrix.target }}" in
+            x86_64-*) want_node=win-x64 ;;
+            aarch64-*) want_node=win-arm64 ;;
+          esac
+          grep -q "$want_node" src-tauri/tauri.node.target.json || { echo "::error title=bundle::Bundled Node archive does not match ${{ matrix.target }}."; exit 1; }
+          echo "Bundled Node archive matches ${{ matrix.target }} ($want_node)."
           if command -v 7z >/dev/null 2>&1; then
             listing=$(7z l "$exe")
             # Plain string tests, not echo | grep -q: under pipefail a
@@ -490,10 +519,13 @@ jobs:
           cache-on-failure: true
 
       # The sidecar needs a Node runtime inside the app: fetch the
-      # standalone Node 24 binary for this runner and stage it as a
-      # bundled resource (also writes src-tauri/tauri.node.conf.json).
+      # standalone Node 24 binary for THIS TARGET (x86_64 Linux) and
+      # stage it as a bundled resource (also writes
+      # src-tauri/tauri.node.conf.json and the tauri.node.target.json
+      # stamp). Passing the target explicitly keeps every platform on
+      # the same selection rule instead of relying on host arch.
       - name: Fetch the bundled Node runtime
-        run: node scripts/ci/fetch-node-binary.mjs
+        run: node scripts/ci/fetch-node-binary.mjs --target x86_64-unknown-linux-gnu
 
       # As on macOS, a failed build emits its log tail as ::error
       # annotations.
@@ -543,6 +575,14 @@ jobs:
           echo "deb contents: $(wc -l < deb-list.txt) entries"
           grep -q "/node\$" deb-list.txt || { echo "::error title=bundle::node is not inside the .deb."; exit 1; }
           grep -q "sidecar.mjs" deb-list.txt || { echo "::error title=bundle::electron/sidecar.mjs is not inside the .deb."; exit 1; }
+          # The staged Node must be linux-x64 (the stamp records the
+          # archive that was staged), and the binary inside the AppImage
+          # must really be an x86-64 ELF — not just a file named node.
+          grep -q "linux-x64" src-tauri/tauri.node.target.json || { echo "::error title=bundle::Bundled Node archive is not linux-x64."; exit 1; }
+          node_path=$(grep -m1 "/node$" appimage-files.txt)
+          node_info=$(file "$node_path")
+          [[ "$node_info" == *"x86-64"* ]] || { echo "::error title=bundle::Bundled node in the AppImage is not x86-64: $node_info"; exit 1; }
+          echo "Bundled node in the AppImage: $node_info"
           echo "AppImage and .deb both carry node and sidecar.mjs."
 
       - name: Upload Artifacts
