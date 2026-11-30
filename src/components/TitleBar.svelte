@@ -7,8 +7,8 @@
   // traffic lights, and the traffic lights already are the window controls,
   // so the menu would be redundant. The project name is gone from the bar.
   //
-  // macOS uses the native title bar (the shell stops drawing its own, so
-  // the traffic lights work), and this component draws no second bar there:
+  // macOS uses the native title bar (src-tauri/tauri.macos.conf.json and
+  // native.rs turn window decorations on there, so the traffic lights work), and this component draws no second bar there:
   // only the chat tab row. Windows and Linux keep the tabs in the one
   // custom chrome row.
   //
