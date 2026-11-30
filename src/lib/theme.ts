@@ -20,6 +20,8 @@ export function applyTheme(theme: Theme): void {
 
 function showTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
+  // The window chrome follows the page background (see --color-ink-950 in main.css).
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f7f7f7" : "#141414");
 }
 
 /** The stored theme id: dark, light, system, or custom:<id>. */

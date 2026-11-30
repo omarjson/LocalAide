@@ -155,7 +155,8 @@ const createWindow = (splash = null) => {
     title: "LocalAide",
     backgroundColor: "#141414",
     // macOS keeps its native title bar (real traffic lights). Windows and
-    // Linux draw their own chrome (TitleBar.svelte), like it did on Tauri.
+    // Linux draw their own chrome (TitleBar.svelte). The shipped Tauri shell does the same via
+    // tauri.macos.conf.json.
     ...chromeOptions(),
     webPreferences: baseWebPreferences(0),
   };

@@ -336,6 +336,7 @@
         <p class="border-b border-ink-800 px-3 py-2 text-xs leading-5 text-ink-400" role="status">{choices.budget_note}</p>
       {/if}
       {#if view === "providers"}
+        <div class="min-h-0 flex-1 overflow-y-auto">
         <div class="p-1.5" role="listbox" aria-label="Providers">
           {#each providers as p (p.key)}
             <button type="button" role="option" aria-selected={p.key === shown} disabled={lockedProviderId !== null && p.key !== lockedProviderId} class="prov-row" onclick={() => { viewing = p.key; view = "models"; query = ""; void tick().then(() => searchEl?.focus()); }}>
@@ -358,7 +359,8 @@
             {/each}
           </div>
         {/if}
-        <div class="border-t border-ink-800 p-1.5">
+        </div>
+        <div class="shrink-0 border-t border-ink-800 p-1.5">
           {#if onManageProviders}
             <button type="button" class="prov-row" onclick={() => { open = false; onManageProviders?.(); }}>
               <span class="prov-icon"><Icon name="plus" class="h-3.5 w-3.5" /></span>
@@ -411,7 +413,7 @@
           {/if}
         </div>
 
-        <div id="model-list" role="listbox" aria-label="Models" class="max-h-[min(20rem,45vh)] overflow-y-auto px-1.5 pb-1.5" bind:this={listEl}>
+        <div id="model-list" role="listbox" aria-label="Models" class="min-h-16 flex-1 overflow-y-auto px-1.5 pb-1.5" bind:this={listEl}>
           {#if noModels}
             <p class="px-3 py-5 text-center text-sm text-ink-400">No models yet. Download one to run on this computer, or add an online provider.</p>
           {:else if entries.length === 0}
@@ -523,6 +525,11 @@
     bottom: calc(100% + 0.5rem);
     z-index: 40;
     width: min(24rem, calc(100vw - 2rem));
+    display: flex;
+    flex-direction: column;
+    /* Capped to the window so every provider stays reachable; the provider
+       list and the model list scroll inside it. */
+    max-height: min(32rem, calc(100vh - 6rem));
     overflow: hidden;
     border-radius: 0.75rem;
     border: 1px solid var(--color-ink-700);

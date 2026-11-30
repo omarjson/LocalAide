@@ -544,7 +544,7 @@
       </ul>
     {/if}
     <div class="mt-3 flex gap-2">
-      <input bind:value={aPattern} class="field flex-1" placeholder="host.example.com or *.example.com" />
+      <input aria-label="Host pattern" bind:value={aPattern} class="field flex-1" placeholder="host.example.com or *.example.com" />
       <Button variant="secondary" disabled={!aPattern.trim()} onclick={() => void addAdmissionHost(true)}>Allow</Button>
       <Button variant="subtle" disabled={!aPattern.trim()} onclick={() => void addAdmissionHost(false)}>Deny</Button>
     </div>

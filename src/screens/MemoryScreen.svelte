@@ -583,7 +583,7 @@
       {#if editing}
         <div class="mt-4 space-y-3">
           <TextField bind:value={selectedTagsEdit} label="Tags" placeholder="Work, home, plans" />
-          <textarea rows={12} bind:value={selectedContent} class="w-full resize-y rounded-md border border-ink-700 bg-ink-950 px-3 py-2 text-sm leading-6 text-ink-100 outline-none focus:border-edge"></textarea>
+          <textarea aria-label="Memory content" rows={12} bind:value={selectedContent} class="w-full resize-y rounded-md border border-ink-700 bg-ink-950 px-3 py-2 text-sm leading-6 text-ink-100 outline-none focus:border-edge"></textarea>
         </div>
       {:else}
         {#if selectedNote.tags.length > 0}<div class="mt-4 flex flex-wrap gap-2">{#each selectedNote.tags as tag}<span class="rounded-full border border-ink-700 bg-ink-800 px-2.5 py-1 text-sm text-ink-300">#{tag}</span>{/each}</div>{/if}
@@ -612,7 +612,7 @@
       {/if}
       <div class="mt-3">
         <p class="text-sm text-ink-400">Attachments (paste or drop a file, at most 50 MB each):</p>
-        <input type="file" class="mt-1 text-sm text-ink-300" onchange={(e) => void onAttachmentPicked(e)} />
+        <input type="file" aria-label="Attach a file" class="mt-1 text-sm text-ink-300" onchange={(e) => void onAttachmentPicked(e)} />
         {#if attachments.length > 0}
           <ul class="mt-2 space-y-1">
             {#each attachments as att (att.path)}
@@ -653,7 +653,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm text-ink-300">Memory model <span class="text-ink-500">(empty = the chat model; used to summarize a chat into a memory)</span></span>
-          <input class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="e.g. gpt-5-mini" bind:value={memSettings.model} onchange={() => void saveMemSettings()} />
+          <input aria-label="Memory model" class="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" placeholder="e.g. gpt-5-mini" bind:value={memSettings.model} onchange={() => void saveMemSettings()} />
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm text-ink-300">What the agent may do with memory:</span>
@@ -663,7 +663,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm text-ink-300">Memories per turn (the inspector in chat shows which ones were used):</span>
-          <input type="number" min="0" max="20" class="w-20 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" bind:value={memSettings.per_turn_limit} onchange={() => void saveMemSettings()} />
+          <input aria-label="Memories per turn" type="number" min="0" max="20" class="w-20 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100" bind:value={memSettings.per_turn_limit} onchange={() => void saveMemSettings()} />
         </div>
       </div>
     </section>

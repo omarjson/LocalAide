@@ -172,3 +172,13 @@ A running log of spec-driven work. Each entry names the change and the Kiro arti
 - **How Kiro worked:** Kiro Web has no WebKitGTK and no Rust 1.100.0, so Rust was checked with `cargo check`, `clippy -D warnings` and `fmt` on 1.91.1 against stub pkg-config files; `cargo test` cannot link here and is left to CI. No dev server could run, so the Playwright power loaded a static build of `preview.html` through request routing and drove it: setup in both themes, a 30 s terminal countdown that ran the command by itself, a plan countdown that paused while typing and then built, the Settings mode switch, and the moved sheet and search bar. 215 of 215 unit tests pass (12 new).
 - **Not done / open:** the in-app updater was out of scope and not tested. Not verified inside the real Tauri window or on the pinned 1.100.0 toolchain (CI covers the toolchain). A countdown restarts from full if its message is scrolled out of the virtualized list and back, which only ever gives more time. Pushed to `dev` only; no tag, no release, no `main`.
 
+
+## 2026-11-29 — 0.2.6 finalize for Kiroween (Kiro)
+
+- **Kiro artifact:** `.kiro/specs/kiroween-finalize-0-2-6/` (requirements in EARS, design, tasks, and the web interface audit).
+- **Audit (`c4e953d`):** the `web-design-guidelines` rules were applied to every Svelte file, `main.css` and `index.html`: labels, `theme-color`, touch and overscroll, ellipsis, and a runtime form-hygiene helper.
+- **macOS title bar (`a72f47d`):** the earlier fix touched only the legacy Electron shell. The shipped Tauri window had `decorations: false`; `tauri.macos.conf.json` and `native.rs` now keep the native bar on macOS.
+- **Picker, provider models, OpenCode (`9f8d97c`):** height cap with inner scroll, a `/v1/models` fallback, and the OpenCode link hidden when its module is off. The cause of the "server" provider showing no models was not reproduced.
+- **Cleanup and cards (`5b6a33a`):** stray `cmdlist.txt`, `scripts/extract-commands.mjs` and an empty `LocalAide` gitlink removed; long text in provider cards wraps.
+- **Steering and hook:** `structure.md` and `tech.md` corrected to the Tauri plus Node sidecar tree; new `design-audit.md` steering and a web-design-guidelines hook on Svelte edits.
+- **Not verified:** Rust (no toolchain here, CI is the gate), any rendered layout (no browser), the macOS window on a real Mac. No push, tag or release.

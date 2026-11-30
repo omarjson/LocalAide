@@ -98,7 +98,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               {#if provider.takes_key}
-                <input type="password" bind:value={webKeyDraft[provider.id]} placeholder={provider.key_set ? "Replace key" : "Optional key"} autocomplete="off" class="h-9 w-44 rounded-md border border-ink-700 bg-ink-950 px-2 text-sm text-ink-100 placeholder:text-ink-400" />
+                <input aria-label={`${provider.label} API key`} type="password" bind:value={webKeyDraft[provider.id]} placeholder={provider.key_set ? "Replace key" : "Optional key"} autocomplete="off" class="h-9 w-44 rounded-md border border-ink-700 bg-ink-950 px-2 text-sm text-ink-100 placeholder:text-ink-400" />
                 <Button variant="secondary" disabled={webBusy} onclick={() => void saveWebKey(provider.id)}>{webKeyDraft[provider.id]?.trim() || !provider.key_set ? "Save key" : "Remove key"}</Button>
               {/if}
               {#if provider.supports.includes("search") && !provider.is_default}<Button variant="subtle" disabled={webBusy} onclick={() => void setWebDefault(provider.id)}>Make default</Button>{/if}

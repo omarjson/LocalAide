@@ -574,7 +574,7 @@
       <div class="flex flex-wrap gap-2 px-3 pt-3">
         {#each pendingImages as src, i (i)}
           <div class="group relative" in:fly={{ y: 4, duration: dur(motion.base) }}>
-            <img {src} alt="Attachment {i + 1}" class="h-16 w-16 rounded-lg border border-ink-700 object-cover" />
+            <img {src} alt="Attachment {i + 1}" width="64" height="64" class="h-16 w-16 rounded-lg border border-ink-700 object-cover" />
             <button
               type="button"
               onclick={() => onRemoveImage?.(i)}

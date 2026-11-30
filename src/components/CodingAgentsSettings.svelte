@@ -14,6 +14,7 @@
   import SettingsRow from "./SettingsRow.svelte";
   import { api, errorMessage } from "../lib/api/client";
   import { requestSettings } from "../lib/nav.svelte";
+  import { moduleOn } from "../lib/dev.svelte";
   import type { AcpAgent, DriverStatus } from "../lib/api/bindings";
 
   let drivers = $state<DriverStatus[] | null>(null);
@@ -106,12 +107,14 @@
       </SettingsRow>
     {/each}
     <p class="mt-2 text-xs text-ink-500">
-      Detected drivers are not pickable models yet — they have no chat backend in this build, so the model picker lists them with their status instead. OpenCode already works through an external server: link it in Settings → Integrations.
+      Detected drivers are not pickable models yet — they have no chat backend in this build, so the model picker lists them with their status instead.{#if moduleOn("opencode")} OpenCode already works through an external server: link it in Settings → Integrations.{/if}
     </p>
-    <p class="mt-1 text-xs text-ink-500">
-      <button type="button" class="underline" onclick={() => requestSettings("integrations")}>Open Integrations</button>
-      to see the OpenCode link.
-    </p>
+    {#if moduleOn("opencode")}
+      <p class="mt-1 text-xs text-ink-500">
+        <button type="button" class="underline" onclick={() => requestSettings("integrations")}>Open Integrations</button>
+        to see the OpenCode link.
+      </p>
+    {/if}
   {/if}
 </SettingsGroup>
 

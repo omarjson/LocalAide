@@ -4,52 +4,38 @@ inclusion: always
 
 # LocalAide: Tech Stack
 
-## Stack (verified against package.json, Cargo.toml, tauri.conf.json)
+## Stack (verified against package.json, Cargo.toml, tauri.conf.json, ci.yml)
 
-- **Shell:** Tauri 2 (`tauri` 2.12.x, `tauri-build` 2.7.x), with `tauri-plugin-log` (always on) and `tauri-plugin-dialog`. `tauri-plugin-opener` is a dependency for its `open_url` function only; the plugin is not registered. Window config and CSP live in `src-tauri/tauri.conf.json`.
-- **Rust core:** edition 2024, `rust-version` 1.90. The toolchain is pinned to 1.100.0 in `rust-toolchain.toml`, which rustup applies to every cargo command in the repo; `RUST_TOOLCHAIN` in `ci.yml` must match it (the version gate checks). Crate name `ai-desktop-assistant`, library crate `app_lib`. Release profile: thin LTO, `strip`, panics unwind.
-- **Frontend:** Svelte 5 with runes (`$state`, `$derived`), TypeScript (`~5.9`), Tailwind CSS v4 (`@tailwindcss/vite`, `@import "tailwindcss"` in `src/main.css`), Vite 8.
-- **Inference:** llama.cpp's `llama-server` run as a local sidecar child process on 127.0.0.1 (ADR-0007), given its API key through the `LLAMA_API_KEY` environment variable. The app talks to it over HTTP through an `InferenceEngine` trait (`services/inference/`): `SidecarEngine` for local models, plus an opt-in cloud router (`RouterEngine` + `RemoteEngine`) for user-configured OpenAI-compatible providers. `RemoteEngine` does not follow redirects.
-- **Storage:** `rusqlite` with the bundled SQLite. WAL mode, `synchronous = NORMAL`, `busy_timeout = 5000`. FTS5 table `chunks_fts` for keyword search; `chunks.fts_rowid` links each chunk to its full-text row (schema version 2).
-- **Other crates:** `sha2` (SHA-256), `reqwest` (downloads, web, cloud), `flate2` and `pdf-extract` (PDF text), `encoding_rs` (UTF-16 and Windows-1252 text), `notify` (folder watching), `sysinfo` (RAM and disk probe), `aes-gcm` and `argon2` (backups), `getrandom`, `log`.
-- **Legacy crates removed:** the old `tantivy`/`sled` indexer is gone; SQLite is the only store (ADR-0002).
-- **Optional, off by default:** `voice` Cargo feature (`whisper-rs`, `piper-rs`, `hound`). Do not enable it in shipped builds (ADR-0006).
+- **Shell:** Tauri 2 (`src-tauri/`, Rust edition 2021, `rust-version` 1.90). It ships in the release builds (CI runs `tauri build` with the `src-tauri/tauri.node.conf.json` overlay that bundles Node). Window config and CSP live in `src-tauri/tauri.conf.json`; `src-tauri/tauri.macos.conf.json` is merged on macOS (JSON merge patch, arrays replaced) and turns the native title bar on.
+- **Backend:** Node ESM under `electron/` (no build step, SQLite via `node:sqlite`, Node 24 in CI and in the bundled runtime; `engines` in package.json says `>=24`). `electron/sidecar.mjs` runs as a local HTTP sidecar spawned by the Tauri shell. `electron/main.mjs` is a legacy/dev Electron shell (`pnpm start`, `pnpm dev:electron`), not shipped.
+- **Frontend:** Svelte 5 with runes (`$state`, `$derived`), TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`, `@import "tailwindcss"` in `src/main.css`), Vite. `@tauri-apps/api` specifiers resolve to `src/lib/platform/tauri.ts`.
+- **Inference:** llama.cpp's `llama-server` run as a local child process on 127.0.0.1 (ADR-0007), plus opt-in OpenAI-compatible providers (`electron/services/cloud.mjs`). Local and cloud engines share the streaming code in `electron/services/stream.mjs`.
+- **Storage:** SQLite for the library, JSON for config and threads, markdown for memory notes.
+- **Package manager:** pnpm (`packageManager` in package.json).
+- **Rust crates:** see `src-tauri/Cargo.toml`. Do not add crates for work the Node backend can do.
 
-## Data locations (`src-tauri/src/app/paths.rs`)
+## Data locations
 
-Everything sits under `~/.aiassistant/`:
-
-| Path | Contents |
-|---|---|
-| `~/.aiassistant/index/library.db` | SQLite database: documents, chunks, FTS5, notes index, tool audit |
-| `~/.aiassistant/memory/` | Markdown memory notes |
-| `~/.aiassistant/workspace/` | Jail root for tools |
-| `~/.aiassistant/models/` | Downloaded GGUF models |
-| `~/.aiassistant/conversations/` | Chat threads |
-| `~/.aiassistant/logs/` | `localaide.log` (app, rotated at 5 MB, 5 kept) and `llama-server.log` |
-| `~/.aiassistant/config.json` | App config, written atomically |
-| `~/.aiassistant/instance.lock` | Single-instance lock |
+Everything sits under `~/.aiassistant/` (config, `models/`, `memory/`, `conversations/`, `index/`, `logs/`). The exact paths come from `electron/core/`; read it before documenting a new one.
 
 ## Commands (verified in package.json and Makefile)
 
-- `npm run dev`: Vite dev server. Use `npx tauri dev` for the desktop shell.
-- `npm run build`: `tsc --noEmit && vite build`.
-- `npm run check`: `svelte-check` with `tsconfig.json`.
-- `npm run smoke`: `node scripts/smoke-test.mjs` (checks `dist/`).
-- `npm run test:unit`: Node's test runner on `tests/unit/*.test.ts`. `npm test` runs the smoke test and the unit tests.
-- `cd src-tauri && cargo test --all-targets`.
-- `cd src-tauri && cargo clippy --all-targets -- -D warnings`, as CI runs it. No crate-level `allow` hides lints.
-- `make all` runs check, fmt, lint, test and smoke, like CI. `make release` runs the release-overlay build (`npx tauri build --config src-tauri/tauri.release.conf.json`) after `npm run build`.
-- On Windows use `npm.cmd`, since PowerShell may block `npm.ps1`.
+- `pnpm dev`: Vite dev server. `npx tauri dev` runs the desktop shell.
+- `pnpm build`: `tsc --noEmit && vite build`.
+- `pnpm check`: `svelte-check` with `tsconfig.json`.
+- `pnpm smoke`: `scripts/smoke-test.mjs` (checks `dist/`) and `scripts/smoke-sidecar.mjs`.
+- `pnpm test:unit`: Node's test runner on `tests/unit/*.test.ts`.
+- `cd src-tauri && cargo test --all-targets` and `cargo clippy --all-targets -- -D warnings`, as CI runs them.
+- `make all` runs check, fmt, lint, test and smoke. `make release` builds installers locally (see `docs/release.md`).
+- Some sandboxes lack cargo and Tauri. Then CI on the pull request is the Rust gate; never say Rust is verified unless it ran.
 
 ## Conventions
 
-- **Typed IPC only.** Every Tauri command takes a concrete DTO and returns `Result<T, AppError>`. No `serde_json::Value` at the boundary. Frontend bindings live in `src/lib/api/bindings.ts`. Tauri 2 expects camelCase argument names from the frontend.
+- **Typed IPC only.** Every command has a typed client call in `src/lib/api/client.ts` and DTOs in `src/lib/api/bindings.ts`. `tests/unit` has tests that pin the IPC surface; keep them green.
 - **No `any` in TypeScript.** Use `unknown` and `errorMessage()` for caught errors.
-- **Single state owner.** All mutable state sits in `AppState` (`src-tauri/src/app/state.rs`), managed by Tauri.
-- **Never block the UI thread.** Slow commands are `async` and run their work through `app/blocking.rs`. Inference cancellation uses an `Arc<AtomicBool>` flag checked every 200 ms.
-- **No `unwrap()` or `expect()` on user-facing paths.** Outside tests, three `expect` calls remain, each on an invariant the code checks first (`commands/hf.rs`, `services/models/mod.rs`, the Argon2 call in `services/backup/mod.rs`). Poisoned locks use `unwrap_or_else(|e| e.into_inner())`. Keep new code free of them.
-- **Sandbox every tool path.** Resolve through `WorkspaceJail` in `src-tauri/src/services/tools/sandbox.rs`. Reject `..`, escaping symlinks and symlink loops.
+- **Never block the UI thread.** Slow work runs in the sidecar, async.
+- **Sandbox every tool path.** Resolve tool paths through the workspace jail in `electron/services/tools.mjs`. Reject `..` and escaping symlinks.
+- **Design audit.** Run the `web-design-guidelines` skill on edited Svelte files (see `design-audit.md`).
 - **Links open outside the app.** Use `openInBrowser` (`src/lib/links.ts`); the backend opens http(s) links only.
 
 ## Verify before you claim

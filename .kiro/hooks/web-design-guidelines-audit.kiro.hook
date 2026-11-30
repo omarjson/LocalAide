@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "web-design-guidelines audit on Svelte edit",
+  "description": "After a Svelte component is edited, ask the agent to review it against the Web Interface Guidelines with the web-design-guidelines skill.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": ["src/**/*.svelte"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A Svelte file was edited. Use the web-design-guidelines skill (.kiro/skills/web-design-guidelines/SKILL.md) to review the changed file, fix labels, focus, overflow and touch-target findings, and list anything you left as file:line."
+  }
+}

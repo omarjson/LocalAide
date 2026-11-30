@@ -52,14 +52,14 @@
     <span class="mark" aria-hidden="true"><Icon name={local ? "computer" : "cloud"} class="h-4 w-4" /></span>
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h4 class="truncate text-[15px] font-semibold text-ink-50">{provider.label}</h4>
+        <h4 class="min-w-0 max-w-full truncate text-[15px] font-semibold text-ink-50">{provider.label}</h4>
         {#if available}
           <span class={`status status-${status.tone}`}><span class="dot" aria-hidden="true"></span>{status.label}</span>
         {:else}
           <span class="status status-idle">Not available</span>
         {/if}
       </div>
-      <p class="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-ink-400">
+      <p class="mt-0.5 flex flex-wrap gap-x-3 break-words text-[13px] text-ink-400 [overflow-wrap:anywhere]">
         <span>{local ? "Runs on this computer at" : "Sends to"} <span class="text-ink-200">{host}</span></span>
         <span>{provider.api_key_hint ? `Key ${provider.api_key_hint}` : needsKey ? "No key saved" : "No key"}</span>
         {#if provider.check}<span title={new Date(provider.check.at * 1000).toLocaleString()}>Checked {ago(provider.check.at)}</span>{/if}
@@ -68,7 +68,7 @@
   </header>
 
   {#if provider.check && !provider.check.ok && provider.check.error && available}
-    <p class="mt-3 rounded-md bg-rose-500/10 px-3 py-2 text-[13px] leading-5 text-rose-300">{provider.check.error}</p>
+    <p class="mt-3 rounded-md bg-rose-500/10 px-3 py-2 text-[13px] leading-5 text-rose-300 [overflow-wrap:anywhere]">{provider.check.error}</p>
   {/if}
 
   <div class="mt-3">
@@ -159,7 +159,7 @@
     color: #be123c;
   }
   .chip {
-    max-width: 16rem;
+    max-width: min(16rem, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

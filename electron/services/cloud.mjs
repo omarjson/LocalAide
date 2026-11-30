@@ -190,15 +190,35 @@ export async function listProviderModels(req) {
       key = saved.api_key || null;
     }
   }
+  const headers = {
+    Accept: "application/json",
+    ...(key ? { Authorization: `Bearer ${key}` } : {}),
+  };
+  // The usual path is `<base>/models`. A server saved without its /v1 (for
+  // example http://127.0.0.1:8080) answers on `<base>/v1/models`, so that
+  // is tried next. A server that answers with an empty list also gets the
+  // second try before the list is called empty.
+  const urls = [`${baseUrl}/models`];
+  if (!/\/v\d+$/.test(baseUrl)) urls.push(`${baseUrl}/v1/models`);
+  let firstError = null;
+  let found = null;
+  for (const url of urls) {
+    try {
+      found = await fetchModelList(url, headers);
+    } catch (e) {
+      firstError ??= e;
+      continue;
+    }
+    if (found.length > 0) break;
+  }
+  if (found === null) throw firstError;
+  return found;
+}
+
+async function fetchModelList(url, headers) {
   let response;
   try {
-    response = await fetch(`${baseUrl}/models`, {
-      headers: {
-        Accept: "application/json",
-        ...(key ? { Authorization: `Bearer ${key}` } : {}),
-      },
-      signal: AbortSignal.timeout(20_000),
-    });
+    response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
   } catch (e) {
     throw new AppError("PROVIDER_UNREACHABLE", "Could not reach the provider. Check the address.", { detail: String(e), retryable: true });
   }
@@ -212,18 +232,30 @@ export async function listProviderModels(req) {
     );
   }
   const body = await response.json().catch(() => null);
-  const models = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
-  const mapped = models.map((m) => ({
-    id: String(m.id ?? m.name ?? ""),
-    name: m.name ?? null,
-    owned_by: m.owned_by ?? m.owned_by ?? null,
-    context_length: m.context_length ?? m.max_context_length ?? null,
-    free: /:free$|(^|\/)free(-|\/|$)/.test(String(m.id ?? "")) || m.pricing?.prompt === "0",
-    reasoning: null,
-    vision: null,
-    tools: null,
-  }));
-  return mapped;
+  return parseModelList(body);
+}
+
+/** Read a GET /models body: the OpenAI shape ({data:[...]}), a bare array,
+ * or the llama.cpp / Ollama shape ({models:[{name|model}]}). */
+export function parseModelList(body) {
+  const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : Array.isArray(body) ? body : [];
+  return list
+    .map((m) => (typeof m === "string" ? { id: m } : m))
+    .filter((m) => m && typeof m === "object")
+    .map((m) => {
+      const id = String(m.id ?? m.model ?? m.name ?? "");
+      return {
+        id,
+        name: m.name && m.name !== id ? m.name : null,
+        owned_by: m.owned_by ?? null,
+        context_length: m.context_length ?? m.max_context_length ?? null,
+        free: /:free$|(^|\/)free(-|\/|$)/.test(id) || m.pricing?.prompt === "0",
+        reasoning: null,
+        vision: null,
+        tools: null,
+      };
+    })
+    .filter((m) => m.id !== "");
 }
 
 /** Save the fetched model list onto the provider and record the check. */

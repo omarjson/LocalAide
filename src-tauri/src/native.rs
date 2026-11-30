@@ -508,8 +508,9 @@ pub async fn splash_close(app: AppHandle) {
 
 /// A chat tab in its own window: the same app, booted with the thread id in
 /// `window.__LOCALAIDE_POPOUT__` (see src/lib/popout.ts), showing that one
-/// chat and nothing else. 900x640, min 640x420, frameless like the Electron
-/// pop-out. Opening a thread that already has a pop-out focuses it instead
+/// chat and nothing else. 900x640, min 640x420. Frameless (the renderer draws
+/// the chrome) except on macOS, which keeps the native title bar and its
+/// traffic lights. Opening a thread that already has a pop-out focuses it instead
 /// of opening a second window.
 pub fn create_popout_window(app: &AppHandle, thread_id: &str) -> Result<(), String> {
     let label = format!("popout-{thread_id}");
@@ -529,7 +530,7 @@ pub fn create_popout_window(app: &AppHandle, thread_id: &str) -> Result<(), Stri
     )
     .inner_size(900.0, 640.0)
     .min_inner_size(640.0, 420.0)
-    .decorations(false)
+    .decorations(cfg!(target_os = "macos"))
     .title("LocalAide")
     .initialization_script(&init)
     .build()
@@ -556,7 +557,8 @@ pub async fn window_popout(
 }
 
 /// (Re)creates the main window with the options from tauri.conf.json:
-/// 1024x720, min 800x560, frameless. Used when macOS reopens the app
+/// 1024x720, min 800x560, native title bar (this function is macOS-only,
+/// see src-tauri/tauri.macos.conf.json). Used when macOS reopens the app
 /// after the main window was closed. macOS-only: the only caller is the
 /// dock-click reopen in lib.rs, which is itself cfg(target_os = "macos").
 #[cfg(target_os = "macos")]
@@ -573,7 +575,7 @@ pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
     )
     .inner_size(1024.0, 720.0)
     .min_inner_size(800.0, 560.0)
-    .decorations(false)
+    .decorations(true)
     .title("LocalAide")
     .build()
     .map_err(|e| format!("Could not reopen the main window: {e}"))?;
