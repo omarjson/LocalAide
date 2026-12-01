@@ -158,9 +158,18 @@ export function manifest() {
       const text = fs.readFileSync(file, "utf8");
       if (Buffer.byteLength(text) > MAX_MANIFEST_BYTES) continue;
       const parsed = JSON.parse(text);
-      if (Array.isArray(parsed?.models) && parsed.models.length <= MAX_MODELS) {
-        catalogCache = parsed;
-        return parsed;
+      // The cache file is written as { manifest, fetched_at } by the refresh
+      // handler and the doctor; the bundled file is the raw manifest.
+      // Accept both shapes — a wrapper the reader does not unwrap is a
+      // catalog the app can never use (Dec 1 Linux finding).
+      const candidate = Array.isArray(parsed?.models)
+        ? parsed
+        : Array.isArray(parsed?.manifest?.models)
+          ? parsed.manifest
+          : null;
+      if (candidate && candidate.models.length <= MAX_MODELS) {
+        catalogCache = candidate;
+        return candidate;
       }
     } catch {
       /* try the next source */
@@ -190,6 +199,14 @@ export function resetCatalogCache() {
     /* already gone */
   }
   catalogCache = null;
+}
+
+/** Point the in-memory catalog at a freshly fetched manifest (refresh path).
+    Does not touch the cache file on disk. Do NOT use resetCatalogCache here:
+    it deletes the file, which made every refresh a no-op that returned the
+    empty built-in catalog (Dec 1 Linux finding). */
+export function setCatalogCache(manifest) {
+  catalogCache = manifest;
 }
 
 /** The user's own model entries (~/.aiassistant/custom-models.json). */
