@@ -18,6 +18,7 @@ import { admissionCheck, heatTier, normalizeAcpAgent, normalizeFleetMachine, nor
 import { listThreads } from "./threads.mjs";
 import { engineStatus } from "./engine.mjs";
 import { shareStatus } from "./share.mjs";
+import { availableMemoryBytes } from "./memstat.mjs";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -33,7 +34,8 @@ function appVersion() {
 export function localMachine() {
   const cpus = os.cpus().length;
   const memTotal = os.totalmem();
-  const memUsed = memTotal - os.freemem();
+  const memFree = availableMemoryBytes();
+  const memUsed = memTotal - memFree;
   const [load1, load5, load15] = os.loadavg();
   let threads = 0;
   try { threads = listThreads().length; } catch { threads = 0; }
@@ -45,7 +47,7 @@ export function localMachine() {
     arch: os.arch(),
     cpus,
     mem_total: memTotal,
-    mem_free: os.freemem(),
+    mem_free: memFree,
     uptime_secs: Math.floor(os.uptime()),
     load1, load5, load15,
     heat: heatTier({ load1, cpus, memUsed, memTotal }),
