@@ -9,7 +9,8 @@ import { changelogSection } from './changelog.mjs';
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const cargoVersion = readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"/m)?.[1];
 const tauriVersion = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
-const versions = { 'package.json': version, 'src-tauri/Cargo.toml': cargoVersion, 'src-tauri/tauri.conf.json': tauriVersion };
+const backendVersion = JSON.parse(readFileSync('electron/version.json', 'utf8')).version;
+const versions = { 'package.json': version, 'electron/version.json': backendVersion, 'src-tauri/Cargo.toml': cargoVersion, 'src-tauri/tauri.conf.json': tauriVersion };
 
 if (process.env.GITHUB_REF_TYPE === 'tag') {
   versions[`tag ${process.env.GITHUB_REF_NAME}`] = String(process.env.GITHUB_REF_NAME).replace(/^v/, '');

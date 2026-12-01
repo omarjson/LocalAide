@@ -34,9 +34,11 @@
     parent.postMessage({ localaide: "choose", text: text }, "*");
     return true;
   }};
-  function size(){ parent.postMessage({ localaide: "size", height: document.documentElement.scrollHeight }, "*"); }
+  var last = -1, queued = false;
+  function size(){ var h = document.documentElement.scrollHeight; if (h === last) return; last = h; parent.postMessage({ localaide: "size", height: h }, "*"); }
+  function later(){ if (queued) return; queued = true; requestAnimationFrame(function(){ queued = false; size(); }); }
   addEventListener("load", size);
-  new ResizeObserver(size).observe(document.documentElement);
+  new ResizeObserver(later).observe(document.documentElement);
 })();
 <\/script>`;
 

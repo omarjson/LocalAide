@@ -6,6 +6,8 @@
   import { platform } from "./lib/platform";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
+import { isBenignBrowserError } from "./lib/benignErrors";
+  import { offersUpdate } from "./lib/updateOffer";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
   import { formatBytes } from "./lib/format";
   import { applyTheme, applyThemeId, currentTheme } from "./lib/theme";
@@ -638,7 +640,7 @@
         setTimeout(() => {
           void api.checkForUpdate()
             .then((res) => {
-              if (res.update_available) autoUpdate = res;
+              if (offersUpdate(res)) autoUpdate = res;
             })
             .catch(() => undefined);
         }, 6000);
@@ -686,11 +688,19 @@
 
     // An unexpected error shows a message and leaves the screen as it was.
     const onError = (e: ErrorEvent) => {
+      if (isBenignBrowserError(e.error ?? e.message)) {
+        e.preventDefault();
+        return;
+      }
       console.error(e.error ?? e.message);
       showToast(`Something went wrong: ${errorMessage(e.error ?? e.message)}`, "error");
     };
 
     const onRejection = (e: PromiseRejectionEvent) => {
+      if (isBenignBrowserError(e.reason)) {
+        e.preventDefault();
+        return;
+      }
       console.error(e.reason);
       showToast(`Something went wrong: ${errorMessage(e.reason)}`, "error");
     };

@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { AppError } from "../core/errors.mjs";
 import { loadConfig, updateConfig, onlineAllowed } from "../core/config.mjs";
 import { run, get, all } from "../core/db.mjs";
+import { log } from "../core/log.mjs";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -358,11 +359,16 @@ function auditRow(providerId, baseUrl, kind, summary, bytes, ok) {
   } catch {
     host = baseUrl;
   }
-  run(
-    `INSERT INTO cloud_audit (timestamp, host, base_url, provider_id, kind, summary, bytes, ok, detail)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-    Date.now(), host, baseUrl, providerId ?? "", kind ?? "", String(summary ?? ""), Math.max(0, Math.round(bytes) || 0), ok ? 1 : 0,
-  );
+  // The audit must never break the feature it audits.
+  try {
+    run(
+      `INSERT INTO cloud_audit (timestamp, host, base_url, provider_id, kind, summary, bytes, ok, detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      Date.now(), host, baseUrl, providerId ?? "", kind ?? "", String(summary ?? ""), Math.max(0, Math.round(bytes) || 0), ok ? 1 : 0,
+    );
+  } catch (e) {
+    log("warn", `cloud audit write failed: ${e?.message ?? e}`);
+  }
 }
 
 export const auditCloud = auditRow;

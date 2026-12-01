@@ -1,5 +1,6 @@
 <script lang="ts">
   export type TabItem = { value: string; label: string };
+  import { frameThrottle } from "../lib/benignErrors";
 
   let {
     items,
@@ -29,7 +30,7 @@
       indicator = { left: el.offsetLeft, width: el.offsetWidth };
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(frameThrottle(measure));
     observer.observe(el);
     return () => observer.disconnect();
   });

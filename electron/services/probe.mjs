@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import { memoryPercentForModels, loadConfig } from "../core/config.mjs";
 import { setGpuName } from "./engine.mjs";
+import { availableMemoryBytes, modelBudgetBytes } from "./memstat.mjs";
 
 /** 2 GB the system keeps, whatever the models want. */
 const OS_RESERVE_BYTES = 2 * 1024 * 1024 * 1024;
@@ -52,15 +53,14 @@ export async function systemProbe() {
   const cfg = loadConfig();
   const percent = memoryPercentForModels(cfg);
   const totalRamBytes = os.totalmem();
-  const availableRamBytes = os.freemem();
+  const availableRamBytes = availableMemoryBytes();
   const totalRamGb = totalRamBytes / 1024 ** 3;
   const availableRamGb = availableRamBytes / 1024 ** 3;
   const cpus = os.cpus();
   const cpuBrand = cpus[0]?.model?.trim() || null;
   const cpuCores = os.availableParallelism?.() ?? cpus.length;
 
-  const usableBytes = Math.max(0, totalRamBytes - OS_RESERVE_BYTES);
-  const budgetBytes = Math.floor((usableBytes * percent) / 100);
+  const budgetBytes = modelBudgetBytes(totalRamBytes, availableRamBytes, percent, OS_RESERVE_BYTES);
   const budgetGb = budgetBytes / 1024 ** 3;
 
   const recommendedPreset =

@@ -47,3 +47,11 @@ Everything sits under `~/.aiassistant/` (config, `models/`, `memory/`, `conversa
 ## Verify before you claim
 
 Before you say a feature works, check the code path end to end. Past doc claims that were wrong: hybrid vector search (once dead code, now wired), Ed25519 signing (never existed), a `security@localaide.dev` mailbox (the domain does not exist). Read the code, then trust it over the README.
+
+## Lessons from 0.2.6 round 2
+
+- **The packaged app ships only `electron/`.** Never read files outside it at runtime (`../../package.json` is missing there). Shared data such as the version lives in `electron/version.json`; `scripts/bump-version.mjs` keeps it in step.
+- **Schema changes need a migration.** `CREATE TABLE IF NOT EXISTS` does not alter an existing table. Add columns in `migrate()` in `electron/core/db.mjs`. Audit and log writes must never throw into the feature they record.
+- **Memory:** never use `os.freemem()` for "available" (it under-reports on macOS). Use `electron/services/memstat.mjs`.
+- **ResizeObserver callbacks must not change layout directly.** Wrap them in `frameThrottle` (`src/lib/benignErrors.ts`).
+- **Every failure the user can trigger needs a visible message** (a toast at least). A panel inside the composer can be clipped.

@@ -17,6 +17,7 @@ import { cloudflaredBinary, ensureCloudflared, cloudflaredStatus } from "./downl
 import { listThreads, loadThread, saveThread, readThread, appendMessage } from "./threads.mjs";
 import { startChat, cancelJob, decideTool } from "./chat.mjs";
 import { engineStatus } from "./engine.mjs";
+import { appVersion } from "./updates.mjs";
 import { runSelfTest } from "./selftest.mjs";
 import { mcpHandleRpc, webhookReceive, applySyncNotes, syncNotesForPush } from "./slice6.mjs";
 import {
@@ -815,20 +816,6 @@ const secureFields = () => ({
   "X-Frame-Options": "DENY",
 });
 
-// The app version, read once.
-const appVersion = () => {
-  try {
-    // eslint-disable-next-line global-require
-    return require_pkg().version ?? "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-};
-function require_pkg() {
-  // eslint-disable-next-line global-require
-  return createRequirePkg()("../../package.json");
-}
-import { createRequire as createRequirePkg } from "node:module";
 
 // ---- Start / stop / status -----------------------------------------------
 
