@@ -261,6 +261,21 @@ function migrate(database) {
   if (!threadCols.includes("bot_id")) {
     database.exec("ALTER TABLE threads ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''");
   }
+  // cloud_audit shipped (Rust era) without some columns; CREATE IF NOT EXISTS
+  // never adds them to an existing table, so add each missing one here.
+  const auditCols = columns("cloud_audit");
+  const auditAdds = {
+    base_url: "TEXT NOT NULL DEFAULT ''",
+    provider_id: "TEXT NOT NULL DEFAULT ''",
+    kind: "TEXT NOT NULL DEFAULT ''",
+    summary: "TEXT NOT NULL DEFAULT ''",
+    bytes: "INTEGER NOT NULL DEFAULT 0",
+    ok: "INTEGER NOT NULL DEFAULT 0",
+    detail: "TEXT",
+  };
+  for (const [col, def] of Object.entries(auditAdds)) {
+    if (!auditCols.includes(col)) database.exec(`ALTER TABLE cloud_audit ADD COLUMN ${col} ${def}`);
+  }
   database.exec(`CREATE TABLE IF NOT EXISTS bots (
     id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '',
     model TEXT, color TEXT NOT NULL DEFAULT '#f59e0b', tools TEXT NOT NULL DEFAULT '[]',
