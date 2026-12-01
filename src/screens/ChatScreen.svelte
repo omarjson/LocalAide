@@ -1092,7 +1092,12 @@
       ratio: sameModel ? estimateRatio : 1,
     };
   };
-  const usage = $derived(contextUsage(sentMessages, activeChoice?.context, usageOptions(input)));
+  // The window of the model that produced the measurement, as the engine
+  // really got it; the catalog's advertised maximum is only the fallback.
+  const contextLimit = $derived(
+    (measuredModel !== null && measuredModel === (activeChoice?.key ?? null) ? measuredPrompt?.limit : null) || activeChoice?.context,
+  );
+  const usage = $derived(contextUsage(sentMessages, contextLimit, usageOptions(input)));
   // What the window is made of, for the hover breakdown: history, tool
   // schemas, meta context, skills and instructions, scaled to the meter.
   const segments = $derived(
@@ -1113,7 +1118,7 @@
 
   /** Move the cut so the rest fits under `threshold` percent. True when it moved. */
   const compactConversation = (threshold = autoCompactAt, draft = "", force = false) => {
-    const limit = activeChoice?.context;
+    const limit = contextLimit;
     if (!limit) {
       // No known window: keep the last four messages.
       const next = Math.max(historyFrom, messages.length - 4);
@@ -1391,7 +1396,7 @@
         if (p.type === "question" && !p.answer && !p.dismissed) p.deferred = true;
       }
     }
-    if (activeChoice?.context && !fits(contextUsage(sentMessages, activeChoice.context, usageOptions(userMsg)), autoCompactAt)) {
+    if (contextLimit && !fits(contextUsage(sentMessages, contextLimit, usageOptions(userMsg)), autoCompactAt)) {
       const cutFrom = historyFrom;
       if (compactConversation(autoCompactAt, userMsg)) {
         requestCompactionSummary($state.snapshot(messages).slice(cutFrom, historyFrom));
@@ -1581,11 +1586,22 @@
               systemPrompt,
               overhead: reportedSystem !== null ? reportedSystem + (reportedTools ?? 0) : null,
             }).used;
+            // The meter follows the LAST request (its prompt holds every tool
+            // result of the answer). The FIRST request only calibrates the
+            // text estimate, because it covers exactly the question as sent.
             const first = event.payload.first_prompt_tokens ?? null;
-            if (first && first > 0 && answerIdx > 0) {
-              measuredPrompt = { tokens: first, upTo: answerIdx, from: sentFrom, anchor: messages[answerIdx - 1]?.ts };
+            const last = event.payload.prompt_tokens ?? first;
+            if (last && last > 0 && answerIdx > 0) {
+              measuredPrompt = {
+                tokens: last,
+                upTo: answerIdx,
+                from: sentFrom,
+                anchor: messages[answerIdx - 1]?.ts,
+                output: event.payload.last_completion_tokens ?? null,
+                limit: event.payload.context_limit ?? null,
+              };
               measuredModel = sentModel;
-              estimateRatio = calibration(first, sentEstimate);
+              if (first && first > 0) estimateRatio = calibration(first, sentEstimate);
             } else if (sentModel !== measuredModel) {
               measuredPrompt = null;
               measuredModel = null;
@@ -1594,6 +1610,7 @@
               tokens: event.payload.total_tokens,
               inputTokens: event.payload.prompt_tokens ?? sentEstimate,
               outputTokens: event.payload.total_tokens,
+              reasoningTokens: event.payload.reasoning_tokens ?? 0,
               ms: now - started,
               firstTokenMs: firstTokenAt === null ? null : firstTokenAt - started,
             };

@@ -9,7 +9,7 @@ import { log } from "../core/log.mjs";
 import { runTool, looksReadOnly } from "./tools.mjs";
 import { schemasFor, toolsFor, TOOLS } from "./toolSpecs.mjs";
 import { buildBody, complete, effortOf, readStream, thinkingAllowance, ToolCallAccumulator } from "./stream.mjs";
-import { localEndpoint } from "./engine.mjs";
+import { engineStatus, localEndpoint } from "./engine.mjs";
 import { recordUsage } from "./usage.mjs";
 import { appendMessage, ensureThread, readThread } from "./threads.mjs";
 import { memoryContextDetail } from "./memory.mjs";
@@ -333,6 +333,10 @@ async function runChat(req, { job, emit, controller }) {
   let totalPrompt = null;
   let totalCompletion = 0;
   let firstPrompt = null;
+  // The last request's own numbers: they, not the first request's, say how
+  // full the window is (each round's prompt carries all earlier tool results).
+  let lastUsage = { cached: null, cacheWrite: null, lastCompletion: null };
+  let totalReasoning = 0;
   let firstTokenAt = null;
   let toolCallsCount = 0;
   const MAX_ROUNDS = mode.max_rounds;
@@ -347,7 +351,7 @@ async function runChat(req, { job, emit, controller }) {
     }
     if (controller.signal.aborted) {
       finishRun(emit, req, target, {
-        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools,
+        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
         started, firstTokenAt, toolCallsCount, cancelled: true,
       });
       return;
@@ -386,7 +390,7 @@ async function runChat(req, { job, emit, controller }) {
 
     if (!response) {
       finishRun(emit, req, target, {
-        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools,
+        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
         started, firstTokenAt, toolCallsCount, cancelled: true,
       });
       return;
@@ -407,6 +411,8 @@ async function runChat(req, { job, emit, controller }) {
     let finish = null;
     let roundPrompt = null;
     let roundCompletion = null;
+    let roundCache = { cached: null, cacheWrite: null };
+    let roundReasoning = 0;
 
     for await (const frame of readStream(response, { signal: controller.signal })) {
       if (frame.kind === "content") {
@@ -422,11 +428,13 @@ async function runChat(req, { job, emit, controller }) {
       } else if (frame.kind === "usage") {
         roundPrompt = frame.prompt;
         roundCompletion = frame.completion;
+        roundCache = { cached: frame.cached ?? null, cacheWrite: frame.cacheWrite ?? null };
+        roundReasoning = frame.reasoning ?? 0;
       } else if (frame.kind === "error") {
         throw new AppError("PROVIDER_ERROR", frame.message);
       } else if (frame.kind === "end" && controller.signal.aborted) {
         finishRun(emit, req, target, {
-          finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools,
+          finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
           started, firstTokenAt, toolCallsCount, cancelled: true,
         });
         return;
@@ -436,7 +444,9 @@ async function runChat(req, { job, emit, controller }) {
     if (roundPrompt !== null) {
       totalPrompt = roundPrompt;
       if (firstPrompt === null) firstPrompt = roundPrompt;
+      lastUsage = { ...roundCache, lastCompletion: roundCompletion };
     }
+    totalReasoning += roundReasoning;
     totalCompletion += roundCompletion ?? 0;
 
     const toolCalls = calls.list();
@@ -446,7 +456,7 @@ async function runChat(req, { job, emit, controller }) {
         appendMessage(req.thread_id, { role: "assistant", content, ts: Date.now() });
       }
       finishRun(emit, req, target, {
-        finish, totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools,
+        finish, totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
         started, firstTokenAt, toolCallsCount, cancelled: false,
       });
       return;
@@ -653,7 +663,7 @@ function finishRun(
   emit,
   req,
   target,
-  { finish, totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, started, firstTokenAt, toolCallsCount, cancelled },
+  { finish, totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning, started, firstTokenAt, toolCallsCount, cancelled },
 ) {
   if (totalPrompt !== null) {
     emit({
@@ -662,8 +672,16 @@ function finishRun(
         finish_reason: finish ?? "stop",
         total_tokens: totalCompletion,
         prompt_tokens: totalPrompt,
-        cache_tokens: null,
+        // Cache reads and writes are a subset of prompt_tokens, never extra.
+        cache_tokens: lastUsage.cached,
+        cache_write_tokens: lastUsage.cacheWrite,
         first_prompt_tokens: firstPrompt,
+        // The last request's answer, reasoning included, and the thinking
+        // tokens of the whole answer.
+        last_completion_tokens: lastUsage.lastCompletion,
+        reasoning_tokens: totalReasoning,
+        // The window the engine really got, when this backend knows it.
+        context_limit: target.local ? (engineStatus().context ?? null) : null,
         system_tokens: Math.ceil(systemPrompt.length / 4),
         tool_tokens: Math.ceil(JSON.stringify(tools).length / 4),
       },

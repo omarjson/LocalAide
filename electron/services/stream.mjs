@@ -120,12 +120,7 @@ function* framesOf(json) {
   }
   if (choice?.finish_reason) yield { kind: "finish", reason: choice.finish_reason };
   if (json?.usage) {
-    yield {
-      kind: "usage",
-      prompt: json.usage.prompt_tokens ?? null,
-      completion: json.usage.completion_tokens ?? null,
-      cached: json.usage.prompt_tokens_details?.cached_tokens ?? json.usage.cache_read_input_tokens ?? null,
-    };
+    yield { kind: "usage", ...normalizeUsage(json.usage) };
   }
 }
 
@@ -188,11 +183,7 @@ export async function complete(url, { bearer, body, signal, timeoutMs = 120_000 
         arguments: call.function?.arguments ?? "{}",
       })),
       finishReason: json?.choices?.[0]?.finish_reason ?? null,
-      usage: {
-        prompt: json?.usage?.prompt_tokens ?? null,
-        completion: json?.usage?.completion_tokens ?? null,
-        cached: json?.usage?.prompt_tokens_details?.cached_tokens ?? null,
-      },
+      usage: normalizeUsage(json?.usage),
     };
   } finally {
     clearTimeout(timer);
@@ -200,3 +191,32 @@ export async function complete(url, { bearer, body, signal, timeoutMs = 120_000 
   }
 }
 
+
+/**
+ * One provider usage object as `{ prompt, completion, cached, cacheWrite, reasoning }`.
+ * Same model as OpenCode: `prompt` is the whole input, and cache reads and
+ * writes are a subset of it, never added on top. OpenAI-style APIs already
+ * count cached tokens inside `prompt_tokens`. Anthropic-style usage
+ * (`cache_read_input_tokens` / `cache_creation_input_tokens` beside an
+ * `input_tokens` that leaves them out) is folded in here. `completion`
+ * includes `reasoning`, which is reported separately for display.
+ */
+export function normalizeUsage(usage) {
+  if (!usage || typeof usage !== "object") {
+    return { prompt: null, completion: null, cached: null, cacheWrite: null, reasoning: null };
+  }
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const details = usage.prompt_tokens_details ?? {};
+  const openAiStyle = num(usage.prompt_tokens) !== null;
+  const cacheRead = num(details.cached_tokens) ?? num(usage.cache_read_input_tokens);
+  const cacheWrite = num(usage.cache_creation_input_tokens) ?? num(details.cache_write_tokens);
+  let prompt = num(usage.prompt_tokens) ?? num(usage.input_tokens);
+  if (!openAiStyle && prompt !== null) prompt += (cacheRead ?? 0) + (cacheWrite ?? 0);
+  return {
+    prompt,
+    completion: num(usage.completion_tokens) ?? num(usage.output_tokens),
+    cached: cacheRead,
+    cacheWrite,
+    reasoning: num(usage.completion_tokens_details?.reasoning_tokens) ?? num(usage.reasoning_tokens),
+  };
+}

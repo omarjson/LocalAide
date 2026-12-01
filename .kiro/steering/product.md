@@ -66,3 +66,7 @@ A non-technical user. They open the app, pick a small local model, and chat in p
 - Every shipped control must work. No dead buttons, no mock data.
 - Every error shows a readable message. The app must not crash on a failed model load, download or index.
 - Local data stays local. Keep paths under `~/.aiassistant/`.
+
+## Context meter (0.2.6 round 4)
+
+- The meter copies OpenCode: the last request's prompt (cache is a subset of it) plus that request's completion with reasoning; percent is not clamped; the limit is the real engine window when the backend reports it. Details in `.kiro/specs/fix-0-2-6-context-meter/`.

@@ -113,7 +113,7 @@ export interface ChatMessage {
   /** Session only: what LocalAide did before answering. */
   steps?: string[];
   /** Session only: answer statistics (developer flag). */
-  stats?: { tokens: number; inputTokens?: number; outputTokens?: number; ms: number; firstTokenMs: number | null } | null;
+  stats?: { tokens: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; ms: number; firstTokenMs: number | null } | null;
   /** The answer in order: thinking, tool calls and text. Saved with the chat. */
   parts?: MessagePart[];
   /** Files attached to a user message, with their text. */
@@ -892,7 +892,16 @@ export type ChatStreamEvent =
         finish_reason: string;
         total_tokens: number;
         prompt_tokens?: number | null;
+        /** prompt_tokens is the LAST request's prompt. */
         cache_tokens?: number | null;
+        /** Cache writes of the last request. A subset of prompt_tokens, like cache_tokens. */
+        cache_write_tokens?: number | null;
+        /** Completion tokens of the last request, thinking included. */
+        last_completion_tokens?: number | null;
+        /** Thinking tokens of the whole answer. */
+        reasoning_tokens?: number;
+        /** The window the engine really got (local llama-server context), when known. */
+        context_limit?: number | null;
         /** The server's prompt count for the first round: instructions, tools, history and the new message. */
         first_prompt_tokens?: number | null;
         /** Estimated tokens of the system prompt and pinned notes. */
