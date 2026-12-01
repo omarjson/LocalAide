@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from "svelte";
+  import { frameThrottle } from "../lib/benignErrors";
   import { fly } from "svelte/transition";
   import Icon, { type IconName } from "./Icon.svelte";
   import { popover } from "../lib/actions/popover";
@@ -309,7 +310,7 @@
   onMount(() => {
     textareaEl?.focus();
     if (!rowEl) return;
-    const observer = new ResizeObserver(() => void fitRow());
+    const observer = new ResizeObserver(frameThrottle(() => void fitRow()));
     observer.observe(rowEl);
     void fitRow();
     return () => observer.disconnect();
