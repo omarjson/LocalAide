@@ -17,9 +17,9 @@ test("no always-on infinite animation runs on the idle screen", () => {
   assert.doesNotMatch(logo, /infinite/, "the wordmark never loops");
 
   const mascot = read("src/components/GhostMascot.svelte");
-  // The ghost's float is gated to the working state; the idle/hello paths run once.
-  assert.match(mascot, /\.ghost-working \{[^}]*infinite/, "the float belongs to the working state");
-  assert.doesNotMatch(mascot, /\.ghost-idle \{[^}]*infinite/, "the idle ghost is still");
+  // The mascot's float is gated to the working state; the idle/hello paths run once.
+  assert.match(mascot, /\.mark-working \{[^}]*infinite/, "the float belongs to the working state");
+  assert.doesNotMatch(mascot, /\.mark-idle \{[^}]*infinite/, "the idle mascot is still");
 
   const empty = read("src/components/EmptyState.svelte");
   assert.doesNotMatch(empty, /empty-float/, "the empty-state icon does not float forever");
@@ -35,7 +35,7 @@ test("activity-only animations run on the compositor, not the main thread", () =
   const session = read("src/components/SessionPicker.svelte");
   assert.match(session, /will-change: opacity;/, "the session pulse is composited");
   const mascot = read("src/components/GhostMascot.svelte");
-  assert.match(mascot, /will-change: transform;/, "the working ghost is composited");
+  assert.match(mascot, /will-change: transform;/, "the working mascot is composited");
   const css = read("src/main.css");
   assert.match(css, /\.skeleton::after \{[^}]*will-change: transform;/, "the skeleton shimmer is composited");
   assert.match(css, /\.progress-indeterminate \{[^}]*will-change: transform;/, "the progress slide is composited");

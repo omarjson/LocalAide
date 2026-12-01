@@ -3,85 +3,61 @@
 </script>
 
 <script lang="ts">
-  // The patched ghost from the logo, without its tile, as setup's guide.
-  // Moods change only the eyes. Motion moves the HTML wrapper (transform
-  // and opacity), never an SVG child: SVG children animate on WebKit's
-  // main thread, which is what heated the operator's Mac in 0.2.2. The
-  // float runs only while `mood` is "working"; the rest play once.
+  // The LA monogram as setup's guide (the name GhostMascot is kept so the
+  // wizard's imports and the GhostMood type do not change). Motion moves the
+  // HTML wrapper (transform and opacity), never an SVG child: SVG children
+  // animate on WebKit's main thread, which is what heated the operator's Mac
+  // in 0.2.2. The float runs only while `mood` is "working"; the rest play
+  // once. "looking" is a still, slightly turned pose.
   let { mood = "hello", class: className = "" }: { mood?: GhostMood; class?: string } = $props();
-
-  // Pupil offsets: looking glances up and aside, working watches the bar.
-  const gaze = $derived(mood === "looking" ? { x: 7, y: -8 } : mood === "working" ? { x: 0, y: 9 } : { x: 0, y: 0 });
 </script>
 
-<div class={`ghost ghost-${mood} ${className}`} aria-hidden="true">
-  <svg viewBox="84 72 344 372" xmlns="http://www.w3.org/2000/svg">
-    <!-- Monochrome body: light in dark theme, ink in light theme. -->
-    <path
-      d="M256 92c-88 0-152 66-152 156v170c0 14 14 22 25 15l32-21 32 21c7 5 15 5 22 0l27-20 27 20c7 5 15 5 22 0l32-21 32 21c11 7 25-1 25-15V248c0-90-64-156-152-156z"
-      fill="var(--color-ink-100)"
-      stroke="var(--color-ink-950)"
-      stroke-width="9"
-      stroke-linejoin="round"
-    />
-    <!-- The stitched seam. -->
-    <path d="M176 316q80-26 160 0" fill="none" stroke="var(--color-ink-950)" stroke-width="6" stroke-linecap="round" stroke-dasharray="10 12" />
-    <!-- The blue patch. -->
-    <rect x="274" y="352" width="72" height="56" rx="12" fill="var(--color-ember-500)" />
-    <rect x="274" y="352" width="72" height="56" rx="12" fill="none" stroke="var(--color-ink-950)" stroke-width="5" stroke-dasharray="8 8" />
-    {#if mood === "done"}
-      <!-- Happy eyes. -->
-      <path d="M192 242q20-26 40 0" fill="none" stroke="var(--color-ink-950)" stroke-width="10" stroke-linecap="round" />
-      <path d="M280 242q20-26 40 0" fill="none" stroke="var(--color-ember-500)" stroke-width="10" stroke-linecap="round" />
-      <!-- Blush. -->
-      <ellipse cx="178" cy="278" rx="16" ry="9" fill="var(--color-ember-500)" opacity="0.28" />
-      <ellipse cx="334" cy="278" rx="16" ry="9" fill="var(--color-ember-500)" opacity="0.28" />
-    {:else}
-      <circle cx={212 + gaze.x} cy={236 + gaze.y} r="20" fill="var(--color-ink-950)" />
-      <circle cx={300 + gaze.x} cy={236 + gaze.y} r="27" fill="var(--color-ember-500)" opacity="0.22" />
-      <circle cx={300 + gaze.x} cy={236 + gaze.y} r="20" fill="var(--color-ink-950)" />
-      <circle cx={300 + gaze.x} cy={236 + gaze.y} r="11" fill="var(--color-ember-500)" />
-      <!-- Catch-lights. -->
-      <circle cx={206 + gaze.x} cy={229 + gaze.y} r="5" fill="var(--color-ink-100)" />
-    {/if}
+<div class={`mark mark-${mood} ${className}`} aria-hidden="true">
+  <svg viewBox="150 170 660 660" xmlns="http://www.w3.org/2000/svg">
+  <path fill="#FA7C25" d="M 238 215 L 286 215 L 286 652 Q 286 694 328 694 L 572 694 Q 614 694 614 736 L 614 745 Q 614 787 572 787 L 238 787 Q 196 787 196 745 L 196 257 Q 196 215 238 215 Z"/>
+  <path fill="none" stroke="#FA7C25" stroke-width="95" stroke-linejoin="round" stroke-linecap="round" d="M 412 591 L 555 250 L 755 752"/>
+  <path fill="#FA7C25" d="M 383 552 L 720 552 L 720 639 L 340 639 Z"/>
   </svg>
 </div>
 
 <style>
-  .ghost {
+  .mark {
     display: inline-block;
     will-change: transform;
   }
-  .ghost svg {
+  .mark svg {
     display: block;
     height: 100%;
     width: 100%;
   }
-  .ghost-hello {
-    animation: ghost-hello 900ms cubic-bezier(0.23, 1, 0.32, 1) 1;
+  .mark-hello {
+    animation: mark-hello 900ms cubic-bezier(0.23, 1, 0.32, 1) 1;
   }
-  .ghost-working {
-    animation: ghost-float 2.4s ease-in-out infinite;
+  .mark-looking {
+    transform: rotate(-5deg) translateY(-2px);
   }
-  .ghost-done {
-    animation: ghost-pop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 1;
+  .mark-working {
+    animation: mark-float 2.4s ease-in-out infinite;
   }
-  @keyframes ghost-hello {
+  .mark-done {
+    animation: mark-pop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 1;
+  }
+  @keyframes mark-hello {
     0% { transform: translateY(10px) rotate(-6deg); opacity: 0; }
     60% { transform: translateY(-3px) rotate(3deg); opacity: 1; }
     100% { transform: none; }
   }
-  @keyframes ghost-float {
+  @keyframes mark-float {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-7px); }
   }
-  @keyframes ghost-pop {
+  @keyframes mark-pop {
     0% { transform: scale(0.8); }
     55% { transform: scale(1.08); }
     100% { transform: scale(1); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .ghost {
+    .mark {
       animation: none !important;
     }
   }

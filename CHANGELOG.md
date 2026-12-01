@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed (logo)
+- **New logo: the orange LA monogram.** It replaces the ghost and the blue-spark chat bubble in the sidebar, title bar, chat empty state, message header and setup wizard. The setup guide keeps its four moods but draws the monogram.
+- **App icons regenerated** from `public/logo.svg` by the new `scripts/gen-icons.mjs`: Tauri PNGs (32 to 1024), `icon.icns`, `icon.ico`, the Windows Square tiles and `StoreLogo.png`. Icons of 32px and below use a heavier small-size variant so the mark stays legible at 16px.
+- **Installer art** (DMG background, NSIS header and sidebar, macOS icon source) rebuilt with the monogram and written to `src-tauri/installer/`.
+- `package.json` `build.win.icon` now points at `icon.ico` (electron-builder cannot use an SVG).
+
 ### Fixed
 - **Command+V (and Cut, Copy, Select All, Undo) work again on macOS.** The Tauri menu had no Edit menu, and the macOS webview gets those shortcuts only from it. Added Edit with Undo and Redo (macOS), Cut, Copy, Paste and Select All.
 - **The backend no longer dies silently.** The sidecar logs and survives uncaught exceptions and unhandled rejections. A `llama-server` binary that cannot start (the engine, embedding and rerank spawns had no `error` listener) no longer takes the whole backend down, and the reranker no longer fails on an undefined helper.

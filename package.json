@@ -54,7 +54,7 @@
           ]
         }
       ],
-      "icon": "public/logo.svg"
+      "icon": "src-tauri/icons/icon.ico"
     },
     "nsis": {
       "oneClick": false,
