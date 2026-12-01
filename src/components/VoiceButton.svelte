@@ -5,7 +5,8 @@
   import { fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { api, errorMessage } from "../lib/api/client";
-  import { Recorder, bytesToBase64 } from "../lib/audio";
+  import { Recorder, bytesToBase64, micErrorMessage } from "../lib/audio";
+  import { showToast } from "../lib/toast.svelte";
   import { dur, motion } from "../lib/motion";
   import { deliveryOf, voice } from "../lib/voice.svelte";
   import { grantVoicePermission, revokeVoicePermission, voiceGrantState, watchVoiceGrant } from "../lib/voiceGrant.svelte";
@@ -16,8 +17,10 @@
     disabled?: boolean;
     /** Where the recording panel opens. */
     placement?: "above" | "below";
+    /** Which edge of the button the panel lines up with. */
+    align?: "start" | "end";
   }
-  let { onText, disabled = false, placement = "above" }: Props = $props();
+  let { onText, disabled = false, placement = "above", align = "start" }: Props = $props();
 
   type Phase = "idle" | "ask" | "starting" | "recording" | "transcribing" | "tidying";
   let phase = $state<Phase>("idle");
@@ -50,6 +53,9 @@
     phase = "idle";
     if (errorTimer) clearTimeout(errorTimer);
     errorTimer = setTimeout(() => (error = null), 6000);
+    // The panel sits inside the composer and can be clipped; a toast makes
+    // sure a failure is never invisible.
+    showToast(message, "error");
   };
 
   const pushLevel = (v: number) => {
@@ -100,10 +106,8 @@
         // The browser refused the microphone: that revokes the grant, so
         // the button shows the reason instead of asking again next time.
         revokeVoicePermission();
-        fail("LocalAide may not use the microphone. Allow it in your system settings, then allow it again in Settings → Voice.");
-      } else {
-        fail(name === "NotFoundError" ? "No microphone was found." : errorMessage(e));
       }
+      fail(micErrorMessage(e));
       if (session) void api.voiceLiveStop(session);
       session = null;
     }
@@ -117,7 +121,7 @@
       return;
     }
     phase = "idle";
-    notice = "Microphone allowed — hold the button to talk.";
+    notice = "Microphone allowed — click the button to talk.";
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => (notice = null), 3000);
   };
@@ -158,7 +162,13 @@
           fail("That was too short. Hold the button while you speak.");
           return;
         }
-        const t = await api.transcribe(bytesToBase64(rec.wav));
+        let t;
+        try {
+          t = await api.transcribe(bytesToBase64(rec.wav));
+        } catch (e: unknown) {
+          fail(`Speech to text is not available: ${errorMessage(e)}`);
+          return;
+        }
         text = t.text.trim();
         online = t.online;
       }
@@ -178,16 +188,36 @@
     }
   };
 
+  // Press and hold to talk, or tap once to start and tap again to send. A
+  // press longer than HOLD_MS acts as hold-to-talk (release sends); a short
+  // one leaves the recording running. A plain click used to start and stop
+  // at once, which looked like the button did nothing.
+  const HOLD_MS = 500;
+  let downAt = 0;
+  const press = () => {
+    if (phase === "recording") {
+      downAt = 0;
+      void end();
+      return;
+    }
+    if (phase !== "idle") return;
+    downAt = Date.now();
+    void begin();
+  };
+  const release = () => {
+    if (downAt > 0 && Date.now() - downAt >= HOLD_MS) void end();
+    downAt = 0;
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     if ((e.key === " " || e.key === "Enter") && !e.repeat) {
       e.preventDefault();
-      void begin();
+      press();
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
     if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
-      void end();
+      release();
     }
   };
 
@@ -200,7 +230,7 @@
 
   const busy = $derived(phase === "transcribing" || phase === "tidying");
   const label = $derived(
-    phase === "recording" ? "Release to send" : phase === "transcribing" ? "Transcribing…" : phase === "tidying" ? "Tidying the text…" : phase === "starting" ? "Opening the microphone…" : "Hold to talk",
+    phase === "recording" ? "Click again (or release) to send" : phase === "transcribing" ? "Transcribing…" : phase === "tidying" ? "Tidying the text…" : phase === "starting" ? "Opening the microphone…" : "Click or hold to talk",
   );
 </script>
 
@@ -208,13 +238,13 @@
   <button
     type="button"
     class={`mic ${phase === "recording" ? "mic-on" : ""}`}
-    aria-label="Hold to talk"
+    aria-label="Voice input"
     aria-pressed={phase === "recording"}
-    title={revoked ? "Microphone access was revoked — re-allow it in Settings → Voice" : grantStatus !== "granted" ? "Hold to talk — the microphone asks first" : delivery === "local" ? "Hold to talk (transcribed on this computer)" : "Hold to talk (sent to an online model)"}
+    title={revoked ? "Microphone access was revoked — re-allow it in Settings → Voice" : grantStatus !== "granted" ? "Voice input — the microphone asks first" : delivery === "local" ? "Click or hold to talk (transcribed on this computer)" : "Click or hold to talk (sent to an online model)"}
     disabled={disabled || busy || revoked}
-    onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); void begin(); }}
-    onpointerup={() => void end()}
-    onpointercancel={() => void end()}
+    onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); press(); }}
+    onpointerup={release}
+    onpointercancel={release}
     onkeydown={onKeyDown}
     onkeyup={onKeyUp}
     oncontextmenu={(e) => e.preventDefault()}
@@ -223,14 +253,14 @@
   </button>
 
   {#if phase !== "idle" || error || notice}
-    <div class={`panel ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"}`} role="status" aria-live="polite" in:fly={{ y: placement === "above" ? 6 : -6, duration: dur(motion.base), easing: motion.enter }}>
+    <div class={`panel ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"} ${align === "end" ? "panel-end" : ""}`} role="status" aria-live="polite" in:fly={{ y: placement === "above" ? 6 : -6, duration: dur(motion.base), easing: motion.enter }}>
       {#if error}
         <p class="flex items-start gap-2 text-sm text-rose-300"><Icon name="alert" class="mt-0.5 h-4 w-4 shrink-0" />{error}</p>
       {:else if notice}
         <p class="text-sm text-ink-200">{notice}</p>
       {:else if phase === "ask"}
         <p class="text-sm font-medium text-ink-100">Allow the microphone?</p>
-        <p class="mt-1 text-[13px] leading-5 text-ink-400">LocalAide listens only while you hold the button. {delivery === "local" ? "Transcription runs on this computer." : "Audio goes to the online model you picked."} You can revoke this any time in Settings → Voice.</p>
+        <p class="mt-1 text-[13px] leading-5 text-ink-400">LocalAide listens only while you are recording. {delivery === "local" ? "Transcription runs on this computer." : "Audio goes to the online model you picked."} You can revoke this any time in Settings → Voice.</p>
         <div class="mt-3 flex gap-2">
           <button type="button" class="ask-allow" onclick={() => allowMic()}>Allow microphone</button>
           <button type="button" class="ask-later" onclick={() => (phase = "idle")}>Not now</button>
@@ -292,6 +322,10 @@
     border: 1px solid var(--color-edge);
     background: var(--color-ink-950);
     padding: 0.7rem 0.8rem;
+  }
+  .panel-end {
+    left: auto;
+    right: 0;
   }
   .ask-allow {
     border-radius: 0.5rem;

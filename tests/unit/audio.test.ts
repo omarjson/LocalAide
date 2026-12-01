@@ -37,3 +37,18 @@ test("levels and joining", () => {
   assert.ok(level(new Float32Array(100).fill(0.5)) > 0.9);
   assert.deepEqual([...concat([new Int16Array([1, 2]), new Int16Array([3])])], [1, 2, 3]);
 });
+
+import { micErrorMessage, withTimeout } from "../../src/lib/audio.ts";
+
+test("micErrorMessage gives a plain sentence for each failure", () => {
+  assert.match(micErrorMessage(Object.assign(new Error("x"), { name: "NotAllowedError" })), /System Settings/);
+  assert.match(micErrorMessage(Object.assign(new Error("x"), { name: "NotFoundError" })), /No microphone/);
+  assert.match(micErrorMessage(Object.assign(new Error("x"), { name: "NotReadableError" })), /busy/);
+  assert.match(micErrorMessage(Object.assign(new Error("x"), { name: "NotSupportedError" })), /cannot use a microphone/);
+  assert.match(micErrorMessage(new Error("odd")), /odd/);
+});
+
+test("withTimeout rejects a promise that never settles", async () => {
+  await assert.rejects(withTimeout(new Promise(() => {}), 10, new Error("late")), /late/);
+  assert.equal(await withTimeout(Promise.resolve(5), 50, new Error("late")), 5);
+});

@@ -64,6 +64,49 @@ export function level(block: Float32Array): number {
   return Math.min(1, Math.sqrt(sum / Math.max(1, block.length)) * 4);
 }
 
+export const MIC_OPEN_TIMEOUT_MS = 20_000;
+
+/** Reject with `error` if `promise` has not settled in `ms`. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, error: Error): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(error), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** A plain sentence for a getUserMedia / Recorder failure. */
+export function micErrorMessage(e: unknown): string {
+  const name = (e as { name?: string } | null)?.name;
+  switch (name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return "LocalAide may not use the microphone. On a Mac, allow it in System Settings → Privacy & Security → Microphone, then try again.";
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "No microphone was found. Plug one in or pick an input in your system sound settings.";
+    case "NotReadableError":
+    case "AbortError":
+      return "The microphone is busy or unavailable. Close other apps that are using it and try again.";
+    case "NotSupportedError":
+      return "This window cannot use a microphone. Restart LocalAide, and if it keeps happening, check that microphone access is allowed in your system settings.";
+    case "TimeoutError":
+      return "The microphone did not open. If a permission prompt is showing, answer it, then try again.";
+    default: {
+      const text = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+      return text ? `The microphone could not start: ${text}` : "The microphone could not start.";
+    }
+  }
+}
+
 export interface Recording {
   wav: Uint8Array;
   seconds: number;
@@ -83,9 +126,19 @@ export class Recorder {
    * given, gets new 16 kHz PCM every 250 ms for live transcription.
    */
   async start(onLevel: (v: number) => void, onPcm?: (pcm: Int16Array) => void): Promise<void> {
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    // A webview without a secure context, or without media capture, has no
+    // mediaDevices at all: say so instead of failing on an undefined access.
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw Object.assign(new Error("This window cannot use a microphone."), { name: "NotSupportedError" });
+    }
+    // The system permission prompt can sit unanswered; do not wait forever.
+    this.stream = await withTimeout(
+      navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      }),
+      MIC_OPEN_TIMEOUT_MS,
+      Object.assign(new Error("The microphone did not open."), { name: "TimeoutError" }),
+    );
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.ctx = new AC();
     const source = this.ctx.createMediaStreamSource(this.stream);

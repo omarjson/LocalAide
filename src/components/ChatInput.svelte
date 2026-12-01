@@ -665,17 +665,6 @@
 
       {#if leading}{@render leading()}{/if}
 
-      {#if voice.settings?.enabled}
-        <VoiceButton
-          disabled={streaming}
-          onText={(text) => {
-            input = input.trim() ? `${input.trimEnd()} ${text}` : text;
-            if (voice.settings?.auto_send) void tick().then(() => onSend());
-            else void tick().then(() => textareaEl?.focus());
-          }}
-        />
-      {/if}
-
       <div class="relative" use:popover={{ open: toolsMenuOpen, onClose: () => (toolsMenuOpen = false) }}>
         <button type="button" aria-haspopup="menu" aria-expanded={toolsMenuOpen} onclick={() => (toolsMenuOpen = !toolsMenuOpen)} class={`composer-chip ${toolsOn > 0 ? "" : "opacity-80"}`} title="Tools the model may use">
           <Icon name="wrench" class="h-3.5 w-3.5" /><span data-fold-label="tools" class="hidden sm:inline">Tools</span>{#if toolsOn > 0}<span class="rounded-full bg-ink-800 px-1.5 text-2xs leading-4 tabular-nums text-ink-200">{toolsOn}</span>{/if}
@@ -734,6 +723,18 @@
           <button type="button" onclick={() => onQueue?.()} class="composer-chip ml-1" title="Send this when the answer ends (Enter)"><Icon name="plus" class="h-3.5 w-3.5" />Queue</button>
         {/if}
       {/if}
+      {#if voice.settings?.enabled}
+        <VoiceButton
+          align="end"
+          disabled={streaming}
+          onText={(text) => {
+            input = input.trim() ? `${input.trimEnd()} ${text}` : text;
+            if (voice.settings?.auto_send) void tick().then(() => onSend());
+            else void tick().then(() => textareaEl?.focus());
+          }}
+        />
+      {/if}
+
       {#if streaming}
         <button
           type="button"
