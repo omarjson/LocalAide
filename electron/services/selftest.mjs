@@ -3,7 +3,7 @@
 // NDJSON lines) — `send` gets each step object.
 
 import { loadConfig } from "../core/config.mjs";
-import { engineStatus, engineInfo } from "./engine.mjs";
+import { engineStatus, engineInfo, localEndpoint } from "./engine.mjs";
 import { getEntry } from "./models.mjs";
 import { complete, buildBody } from "./stream.mjs";
 
@@ -34,12 +34,13 @@ export async function runSelfTest(send) {
   let detail = "No model is loaded.";
   if (loaded) {
     try {
-      const target = {
-        url: `http://127.0.0.1:${engineStatus().port}/v1/chat/completions`,
-        bearer: null,
-      };
-      const result = await complete(target.url, {
-        bearer: target.bearer,
+      // The engine runs with a per-start API key (LLAMA_API_KEY); the
+      // reply step must send it, exactly like the real chat path does
+      // via localEndpoint(). Sending no key gets a 401 from llama-server
+      // even though everything works.
+      const endpoint = localEndpoint();
+      const result = await complete(endpoint.url, {
+        bearer: endpoint.bearer,
         body: buildBody({
           model: "",
           messages: [{ role: "user", content: "Reply with the word: ready" }],
