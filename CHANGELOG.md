@@ -12,6 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **A crash leaves a log.** The backend's output is written to `~/.aiassistant/logs/sidecar.log` (or under `LOCALAIDE_HOME`).
 - **Known limit:** a chat or other stream open on the old backend ends without an error frame when the backend restarts; the banner shows and the user sends the message again. The event stream now reconnects within 5 seconds (was 30), and the sidecar answers malformed HTTP requests with `clientError` instead of dropping them. A repeating fault (more than 5 in 60 seconds) makes the sidecar exit so the shell restarts it clean.
 
+### Fixed (round 2)
+- **The model list loads again.** Databases created before `cloud_audit` had its `base_url` column failed every audit INSERT with "table cloud_audit has no column named base_url", and that error broke the model list. The table now gains any missing column at startup, and an audit write that fails is logged and ignored.
+- **Voice input works with a click.** The button only recorded while held, so a click started and stopped at once and nothing showed. A tap now starts recording and a second tap sends; holding still works. Microphone and speech-service failures show a message and a toast. The macOS build now declares the audio-input entitlement (unverified here, CI builds it).
+- **The microphone sits next to Send** in the composer.
+- **RAM figures match Activity Monitor.** On macOS the backend reads `vm_stat` (free, inactive, speculative and purgeable pages) and on Linux `MemAvailable`, instead of Node's `os.freemem()`. The models budget is the configured share of total memory, capped by what is available.
+- **A diagram that cannot be drawn fails once.** The result is cached by theme and source, so scrolling never re-renders it. The source shows as code with one short note. Mermaid's own error graphic is no longer left on the page.
+- **No stale update banner.** The packaged app ships only `electron/`, so the backend could not read `package.json` and called itself 0.0.0; every release looked newer. The version now comes from `electron/version.json` (kept in step by `bump-version.mjs` and `check-versions.mjs`), and the banner only appears for a strictly newer version.
+- **"ResizeObserver loop completed with undelivered notifications" is no longer shown as "Something went wrong".** The composer, tab bar and HTML frame observers now act once per animation frame, and the global error handlers ignore this benign warning.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed
