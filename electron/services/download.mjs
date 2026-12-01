@@ -477,7 +477,27 @@ export function enginePinFor(accel = "cpu") {
   return table?.[`${OS_NAME}|${ARCH}`] ?? null;
 }
 
-/** Where a fetched tool is unpacked: app_dir/tools/<tool>-<version>. */
+/** Shared-library files a llama.cpp binary needs next to it. */
+export const isEngineLibrary = (name) => /\.(so(\..*)?|dylib|dll)$/.test(name);
+
+/**
+ * Copies the shared libraries from the archive's root folder next to the
+ * flattened binary. The binary links them from its own folder ($ORIGIN on
+ * Linux, @loader_path on macOS, its folder on Windows), so copying only
+ * the binary leaves it unable to start (exit 127: libllama-server-impl.so
+ * not found) even though the download and extraction succeeded.
+ */
+export function copyEngineLibraries(dir, root) {
+  const nestedDir = path.join(dir, root);
+  if (!fs.existsSync(nestedDir)) return 0;
+  let copied = 0;
+  for (const entry of fs.readdirSync(nestedDir)) {
+    if (!isEngineLibrary(entry)) continue;
+    fs.copyFileSync(path.join(nestedDir, entry), path.join(dir, entry));
+    copied += 1;
+  }
+  return copied;
+}
 const toolDir = (tool) => path.join(appDir(), "tools", `${tool}-${LLAMA_BUILD}`);
 
 /** The llama-server program for a build, when it is on this computer. */
@@ -529,6 +549,9 @@ export async function ensureEngine(accel = "cpu") {
       const nested = path.join(dir, pinToUse.root, exeName);
       if (fs.existsSync(nested)) {
         fs.copyFileSync(nested, binary2);
+        // The binary links its shared libraries from its own folder, so
+        // they must sit next to it — not only in the archive's root folder.
+        copyEngineLibraries(dir, pinToUse.root);
       }
     }
     if (process.platform !== "win32") {
