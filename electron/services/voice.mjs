@@ -240,8 +240,41 @@ export async function transcribeLocal(id, wav) {
 
 // ---- Online batch transcription ------------------------------------------
 
-const failed = (label, status, body) =>
-  AppError.internal(`${label} answered with an error (${status}). ${String(body).slice(0, 200)}`.trim());
+/**
+ * A readable one-line reason from a provider's rejection: the JSON error
+ * message when there is one, otherwise the text with control characters and
+ * replacement characters removed. Never raw binary echo.
+ */
+export function readableReason(raw) {
+  let text = String(raw ?? "");
+  try {
+    const v = JSON.parse(text);
+    const m = v?.error?.message ?? v?.message ?? v?.err_msg;
+    if (typeof m === "string") text = m;
+  } catch {
+    /* not JSON: use the text as is */
+  }
+  // Drop control characters, U+FFFD and anything after the first garbled run.
+  const cut = text.search(/[\u0000-\u0008\u000b-\u001f\u007f\ufffd]/);
+  if (cut >= 0) text = text.slice(0, cut);
+  return text.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+/** Message shown when a provider rejects a request or closes a live session. */
+export function providerFailure(label, model, reason) {
+  const clean = readableReason(reason);
+  const detail = /invalid json payload|parsing terminated/i.test(clean)
+    ? `${clean} LocalAide sent audio the provider could not parse; this is a LocalAide bug, please report it.`
+    : clean || "No reason was given.";
+  return `${label} (${model}) rejected the request: ${detail}`;
+}
+
+const failed = (label, status, body, model = "") =>
+  AppError.internal(
+    model
+      ? `${providerFailure(label, model, body)} (HTTP ${status})`
+      : `${label} answered with an error (${status}). ${readableReason(body)}`.trim(),
+  );
 
 const voiceKey = (provider) => String(loadConfig().voice?.keys?.[provider] ?? "").trim();
 
@@ -296,7 +329,7 @@ async function requestJson(label, url, what, model, headers, body, readText) {
   }
   const text = await response.text();
   auditCloud(label, url, model, "voice", what, bodyLength(body), response.ok);
-  if (!response.ok) throw failed(label, response.status, text);
+  if (!response.ok) throw failed(label, response.status, text, model);
   let json;
   try {
     json = JSON.parse(text);
@@ -408,7 +441,7 @@ const join = (acc, piece) => {
   return `${acc.trimEnd()} ${trimmed}`;
 };
 
-const sendLiveAudio = (provider, ws, pcm) => {
+export const sendLiveAudio = (provider, ws, pcm) => {
   if (provider === "gemini") {
     ws.send(JSON.stringify({ realtimeInput: { audio: { data: pcm.toString("base64"), mimeType: "audio/pcm;rate=16000" } } }));
   } else {
@@ -462,7 +495,7 @@ export function liveStart(provider, model, channelId, send) {
       lastMessage.at = Date.now();
       const p = parseLive(provider, v);
       if (p.error) {
-        failure = p.error;
+        failure = providerFailure(plan.label, model, p.error);
         return;
       }
       if (p.ready && !ready) {
@@ -483,7 +516,11 @@ export function liveStart(provider, model, channelId, send) {
 
     ws.onopen = () => {
       if (plan.hello) ws.send(plan.hello);
-      if (ready) send({ type: "open" });
+      if (ready) {
+        send({ type: "open" });
+        for (const pcm of waiting) sendLiveAudio(provider, ws, pcm);
+        waiting = [];
+      }
     };
     ws.onmessage = (event) => {
       const text = typeof event.data === "string" ? event.data : Buffer.from(event.data).toString("utf8");
@@ -494,7 +531,7 @@ export function liveStart(provider, model, channelId, send) {
     };
     ws.onclose = (event) => {
       if (!finals && !stopAt && event?.reason) {
-        failure = failure ?? `${plan.label} closed the connection: ${event.reason}`;
+        failure = failure ?? providerFailure(plan.label, model, event.reason);
       }
     };
 
@@ -508,7 +545,18 @@ export function liveStart(provider, model, channelId, send) {
         stopAt = Date.now();
       }
     };
-    liveSessions.set(id, { ws, finish });
+    // Every piece of audio goes out through sendLiveAudio, so Gemini always
+    // gets its JSON envelope and never raw binary PCM. Audio that arrives
+    // before the socket is ready waits in the queue.
+    const push = (pcm) => {
+      bytes += pcm.length;
+      if (!ready || ws.readyState !== 1 || stopAt) {
+        if (!stopAt) waiting.push(pcm);
+        return;
+      }
+      sendLiveAudio(provider, ws, pcm);
+    };
+    liveSessions.set(id, { ws, finish, push });
 
     const poll = setInterval(() => {
       if (stopAt && (finished || Date.now() - stopAt > 6000 || (Date.now() - stopAt > 1500 && Date.now() - lastMessage.at > 1500))) {
@@ -545,9 +593,8 @@ export function liveStart(provider, model, channelId, send) {
 /** Push a piece of 16 kHz mono PCM (at most 5 seconds) to a live session. */
 export function livePush(id, pcm) {
   const session = liveSessions.get(id);
-  if (!session || !session.ws) return false;
-  if (session.ws.readyState !== 1) return true; // queued until open
-  session.ws.send(pcm);
+  if (!session || !session.push) return false;
+  session.push(pcm);
   return true;
 }
 

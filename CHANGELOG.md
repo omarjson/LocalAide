@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **No stale update banner.** The packaged app ships only `electron/`, so the backend could not read `package.json` and called itself 0.0.0; every release looked newer. The version now comes from `electron/version.json` (kept in step by `bump-version.mjs` and `check-versions.mjs`), and the banner only appears for a strictly newer version.
 - **"ResizeObserver loop completed with undelivered notifications" is no longer shown as "Something went wrong".** The composer, tab bar and HTML frame observers now act once per animation frame, and the global error handlers ignore this benign warning.
 
+### Fixed (round 3)
+- **Google Gemini live voice no longer fails with "Invalid JSON payload received".** Live audio was sent to Gemini as raw binary instead of its JSON envelope. Audio sent before the connection is ready is now queued instead of dropped, and provider rejections show one readable line with the provider and model.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed

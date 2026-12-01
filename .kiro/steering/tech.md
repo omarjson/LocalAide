@@ -55,3 +55,9 @@ Before you say a feature works, check the code path end to end. Past doc claims 
 - **Memory:** never use `os.freemem()` for "available" (it under-reports on macOS). Use `electron/services/memstat.mjs`.
 - **ResizeObserver callbacks must not change layout directly.** Wrap them in `frameThrottle` (`src/lib/benignErrors.ts`).
 - **Every failure the user can trigger needs a visible message** (a toast at least). A panel inside the composer can be clipped.
+
+## Lessons from 0.2.6 round 3
+
+- **Live transcription frames depend on the provider.** Deepgram and Soniox take binary PCM; Gemini Live takes only JSON text frames. Send audio through `sendLiveAudio` in `electron/services/voice.mjs`, never `ws.send(pcm)`.
+- **Queue early audio, do not drop it.** Pushes before the socket opens (or before Gemini's `setupComplete`) wait in the session queue.
+- **Show provider errors through `providerFailure`.** It names provider and model and strips control characters from the reason.
