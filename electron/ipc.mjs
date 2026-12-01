@@ -596,7 +596,7 @@ const commands = {
     const tmp = `${cache}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ manifest, fetched_at: Math.floor(Date.now() / 1000) }, null, 2), "utf8");
     fs.renameSync(tmp, cache);
-    models.resetCatalogCache();
+    models.setCatalogCache(manifest);
     return models.catalogStatus();
   }),
   model_catalog_reset: guard(async () => {
