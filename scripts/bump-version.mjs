@@ -93,6 +93,7 @@ function readmeVersion(text) {
 
 const READERS = [
   ["package.json", packageVersion],
+  ["electron/version.json", packageVersion],
   ["CHANGELOG.md", changelogVersion],
   ["README.md", readmeVersion],
 ];
@@ -162,6 +163,7 @@ function replaceReadmeVersion(text, next) {
 
 const WRITERS = [
   ["package.json", replaceJsonVersion],
+  ["electron/version.json", replaceJsonVersion],
   ["CHANGELOG.md", replaceChangelogVersion],
   ["README.md", replaceReadmeVersion],
 ];

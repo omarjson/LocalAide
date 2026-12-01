@@ -6,6 +6,7 @@
   import { platform } from "./lib/platform";
   import { fade, fly, scale } from "svelte/transition";
   import { api, errorMessage } from "./lib/api/client";
+import { offersUpdate } from "./lib/updateOffer";
   import { dur, enterDialog, enterScreen, leaveDialog, motion, slideUp } from "./lib/motion";
   import { formatBytes } from "./lib/format";
   import { applyTheme, applyThemeId, currentTheme } from "./lib/theme";
@@ -638,7 +639,7 @@
         setTimeout(() => {
           void api.checkForUpdate()
             .then((res) => {
-              if (res.update_available) autoUpdate = res;
+              if (offersUpdate(res)) autoUpdate = res;
             })
             .catch(() => undefined);
         }, 6000);

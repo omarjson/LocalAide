@@ -27,7 +27,7 @@ test("meminfo reads MemAvailable", () => {
 
 test("budget is the share of total, capped by what is available", () => {
   const GB = 1024 ** 3;
-  assert.equal(modelBudgetBytes(32 * GB, 20 * GB, 85, 2 * GB), Math.floor(30 * GB * 0.85));
+  assert.equal(modelBudgetBytes(32 * GB, 30 * GB, 85, 2 * GB), Math.floor(30 * GB * 0.85));
   assert.equal(modelBudgetBytes(32 * GB, 10 * GB, 85, 2 * GB), 8 * GB);
   assert.equal(modelBudgetBytes(32 * GB, 1 * GB, 85, 2 * GB), 0);
 });

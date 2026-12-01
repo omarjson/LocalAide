@@ -18,17 +18,11 @@ import { admissionCheck, heatTier, normalizeAcpAgent, normalizeFleetMachine, nor
 import { listThreads } from "./threads.mjs";
 import { engineStatus } from "./engine.mjs";
 import { shareStatus } from "./share.mjs";
+import { appVersion } from "./updates.mjs";
 import { availableMemoryBytes } from "./memstat.mjs";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
-function appVersion() {
-  try {
-    return process.env.npm_package_version ?? "0.2.6";
-  } catch {
-    return "0.2.6";
-  }
-}
 
 /** This machine: hostname, hardware, load, live threads, engine, share. */
 export function localMachine() {

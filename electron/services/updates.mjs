@@ -27,16 +27,27 @@ const RELEASES_API = "https://api.github.com/repos/omarjson/LocalAide/releases/l
 const RELEASES_PAGE = "https://github.com/omarjson/LocalAide/releases/latest";
 const MAX_NOTES_CHARS = 4000;
 
-/** The app version, from package.json, without reading it on every call. */
+/**
+ * The app version, read once. The packaged app ships only the electron/ tree,
+ * so ../../package.json does not exist there (that made the version "0.0.0"
+ * and every published release look newer). electron/version.json travels
+ * with the backend; bump-version.mjs keeps it in step with package.json.
+ */
 let cachedVersion = null;
 export function appVersion() {
   if (cachedVersion) return cachedVersion;
-  try {
-    const pkg = require("../../package.json");
-    cachedVersion = String(pkg.version ?? "0.0.0");
-  } catch {
-    cachedVersion = "0.0.0";
+  for (const file of ["../version.json", "../../package.json"]) {
+    try {
+      const v = require(file)?.version;
+      if (typeof v === "string" && v) {
+        cachedVersion = v;
+        return v;
+      }
+    } catch {
+      // try the next source
+    }
   }
+  cachedVersion = "0.0.0";
   return cachedVersion;
 }
 
@@ -98,7 +109,7 @@ export async function updateCheck() {
   const available = latest ? versionNewer(current, latest) : false;
   return {
     current_version: current,
-    latest_version: available ? latest : latest ?? current,
+    latest_version: available ? latest : current,
     update_available: available,
     release_url: RELEASES_PAGE,
     can_install: false,
@@ -171,7 +182,7 @@ export async function serverUpdateCheck() {
   }
   return {
     current_version: current,
-    latest_version: available ? full.tag : full.tag ?? current,
+    latest_version: available ? full.tag : current,
     update_available: available,
     candidate,
     release_url: RELEASES_PAGE,

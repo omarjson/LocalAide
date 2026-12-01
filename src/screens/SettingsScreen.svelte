@@ -20,6 +20,7 @@
   import ShareSettings from "../components/ShareSettings.svelte";
   import Tabs from "../components/Tabs.svelte";
   import { api, errorMessage } from "../lib/api/client";
+import { offersUpdate } from "../lib/updateOffer";
   import { formatBytes } from "../lib/format";
   import { openInBrowser } from "../lib/links";
   import { dur } from "../lib/motion";
@@ -1551,7 +1552,7 @@ let flagsFetching = $state(false);
                 {updateBusy ? "Checking…" : "Check for updates"}
               </Button>
             </div>
-            {#if updateInfo?.update_available}
+            {#if updateInfo && offersUpdate(updateInfo)}
               <div class="mt-4 rounded-md border border-ink-700 bg-ink-800 p-4">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <div>
