@@ -1,20 +1,18 @@
 <script lang="ts">
-  // The LocalAide mark: a chat bubble drawn in currentColor so it reads as a
-  // plain glyph in chrome, message headers and tabs, with a blue spark as the
-  // accent. public/logo.svg is the same mark on a tile (favicon and app icon).
+  // The LocalAide mark: the orange LA monogram (public/logo.svg, same paths).
+  // It keeps its brand colour on every theme; size it with a class. Static:
+  // nothing here animates.
   let { class: className = "" }: { class?: string } = $props();
 </script>
 
 <svg
-  viewBox="0 0 512 512"
+  viewBox="150 170 660 660"
   class={className}
   role="img"
   aria-label="LocalAide logo"
   xmlns="http://www.w3.org/2000/svg"
 >
-  <path
-    d="M168 112h176a72 72 0 0 1 72 72v88a72 72 0 0 1-72 72H256l-72 68v-68h-16a72 72 0 0 1-72-72v-88a72 72 0 0 1 72-72z"
-    fill="currentColor"
-  />
-  <path d="M256 168Q266 218 316 228Q266 238 256 288Q246 238 196 228Q246 218 256 168z" fill="var(--color-ember-500)" />
+  <path fill="#FA7C25" d="M 238 215 L 286 215 L 286 652 Q 286 694 328 694 L 572 694 Q 614 694 614 736 L 614 745 Q 614 787 572 787 L 238 787 Q 196 787 196 745 L 196 257 Q 196 215 238 215 Z"/>
+  <path fill="none" stroke="#FA7C25" stroke-width="95" stroke-linejoin="round" stroke-linecap="round" d="M 412 591 L 555 250 L 755 752"/>
+  <path fill="#FA7C25" d="M 383 552 L 720 552 L 720 639 L 340 639 Z"/>
 </svg>

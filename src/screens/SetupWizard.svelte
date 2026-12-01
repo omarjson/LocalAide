@@ -317,7 +317,7 @@
 </script>
 
 <div class="setup mx-auto max-w-2xl">
-  <!-- The ghost leads every step; its line says what is happening. -->
+  <!-- The monogram leads every step; its line says what is happening. -->
   <div class="flex items-end gap-4" in:fly={enterScreen()}>
     {#key mood}
       <GhostMascot {mood} class="h-24 w-24 shrink-0 sm:h-28 sm:w-28" />
@@ -579,7 +579,7 @@
     padding: 0.75rem 1rem;
     box-shadow: 0 8px 20px -14px rgb(0 0 0 / 0.5);
   }
-  /* The tail points at the ghost. */
+  /* The tail points at the monogram. */
   .bubble::before {
     content: "";
     position: absolute;
