@@ -3,11 +3,12 @@ import type { ChatMessage } from "./api/bindings";
 /**
  * Context estimates for the chat's meter and auto-compact.
  *
- * The best number is the engine's own: after each answer the backend
- * reports how many tokens the first request of that answer really took
- * (instructions, tool schemas, history and the question). The meter starts
- * from that and adds estimates only for what came after it, the answer and
- * the draft. Without a report (a new chat, or a provider that does not
+ * The best number is the engine's own, and it follows OpenCode: the LAST
+ * request of the latest answer. Its prompt holds the instructions, tool
+ * schemas, history, the question and every tool result of the answer (cache
+ * reads and writes are a subset of it, never added on top). The meter adds
+ * that request's own completion, thinking included, and estimates only for
+ * what came after it, such as the draft. The percentage is not clamped. Without a report (a new chat, or a provider that does not
  * count) it falls back to a text estimate, corrected by how far off the
  * last estimate was for this model.
  */
@@ -17,6 +18,14 @@ export const PROMPT_OVERHEAD_TOKENS = 700;
 
 /** Tokens an image takes, roughly. The backend budgets the same. */
 export const IMAGE_TOKENS = 750;
+
+/** Arabic script: real tokenizers split it at about one character a token. */
+const isArabic = (code: number): boolean =>
+  (code >= 0x0600 && code <= 0x06ff) ||
+  (code >= 0x0750 && code <= 0x077f) ||
+  (code >= 0x08a0 && code <= 0x08ff) ||
+  (code >= 0xfb50 && code <= 0xfdff) ||
+  (code >= 0xfe70 && code <= 0xfeff);
 
 const isWide = (code: number): boolean =>
   (code >= 0x1100 && code <= 0x11ff) ||
@@ -28,7 +37,7 @@ const isWide = (code: number): boolean =>
 
 /**
  * Approximate tokens of a text: about four characters a token for English
- * and code, two for other alphabets, one per character for Chinese,
+ * and code, two for other alphabets, one per character for Arabic, Chinese,
  * Japanese and Korean. Mirrors `estimate_text_tokens` in the backend
  * (`services/inference/context.rs`).
  */
@@ -36,13 +45,15 @@ export function estimateTokens(text: string): number {
   let ascii = 0;
   let other = 0;
   let wide = 0;
+  let arabic = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
     if (code < 0x80) ascii++;
+    else if (isArabic(code)) arabic++;
     else if (isWide(code)) wide++;
     else other++;
   }
-  return Math.ceil(ascii / 4) + Math.ceil(other / 2) + wide;
+  return Math.ceil(ascii / 4) + Math.ceil(other / 2) + wide + arabic;
 }
 
 /** Whether a message is sent back to the model as history. */
@@ -55,7 +66,8 @@ export function messageTokens(m: ChatMessage): number {
     .filter((a) => a.kind === "text" && a.text)
     .reduce((sum, a) => sum + estimateTokens(a.text ?? "") + 12, 0);
   const images = (m.images?.length ?? 0) * IMAGE_TOKENS;
-  return estimateTokens(m.content) + attached + images + 4;
+  // Thinking is not in the text that is sent back, but it filled the window.
+  return estimateTokens(m.content) + attached + images + 4 + (m.stats?.reasoningTokens ?? 0);
 }
 
 /**
@@ -95,6 +107,14 @@ export interface MeasuredPrompt {
   upTo: number;
   from: number;
   anchor: number | undefined;
+  /**
+   * What the last request itself wrote (its completion, thinking included).
+   * It is not in `tokens`, and it replaces the estimate of the answer that
+   * sits at index `upTo`.
+   */
+  output?: number | null;
+  /** The window this measurement was taken against (the engine's real one). */
+  limit?: number | null;
 }
 
 /** Whether a measurement still describes the start of this chat. */
@@ -105,7 +125,7 @@ export function measurementHolds(messages: ChatMessage[], from: number, m: Measu
 /** How far off the text estimate was, as a factor, kept within sane bounds. */
 export function calibration(measured: number, estimated: number): number {
   if (!(measured > 0) || !(estimated > 0)) return 1;
-  return Math.min(1.8, Math.max(0.6, measured / estimated));
+  return Math.min(2.5, Math.max(0.5, measured / estimated));
 }
 
 export interface ContextUsage {
@@ -122,7 +142,7 @@ export interface ContextUsage {
   /** Used plus the reserve. Over `limit`, the next answer does not fit. */
   total: number;
   limit: number;
-  /** used / limit, 0 to 100. 0 when the limit is unknown. */
+  /** used / limit as a percentage, not clamped: over 100 means it no longer fits. 0 when the limit is unknown. */
   percent: number;
   /** The next answer would not fit with its reserve. */
   overflow: boolean;
@@ -161,10 +181,12 @@ export function contextUsage(messages: ChatMessage[], limit: number | null | und
   let used: number;
   let measured = false;
   if (measurementHolds(messages, from, opts.measured)) {
-    // The engine's count covers everything up to the question; estimate
-    // only the answer and anything said since.
-    const after = messages.slice(opts.measured.upTo).filter(sentAsHistory).reduce((s, m) => s + messageTokens(m), 0);
-    used = opts.measured.tokens + Math.round((after + draft) * ratio);
+    // The engine's count covers the last request, tool results included.
+    // Add what that request wrote (the answer at `upTo`), then estimate
+    // only what came after it.
+    const reported = opts.measured.output != null && opts.measured.output > 0;
+    const rest = messages.slice(opts.measured.upTo + (reported ? 1 : 0)).filter(sentAsHistory).reduce((s, m) => s + messageTokens(m), 0);
+    used = opts.measured.tokens + (reported ? opts.measured.output! : 0) + Math.round((rest + draft) * ratio);
     measured = true;
   } else {
     used = Math.round((user + output + draft + overhead) * ratio);
@@ -180,7 +202,7 @@ export function contextUsage(messages: ChatMessage[], limit: number | null | und
     used,
     total,
     limit: cap,
-    percent: cap > 0 ? Math.min(100, (used / cap) * 100) : 0,
+    percent: cap > 0 ? (used / cap) * 100 : 0,
     overflow: cap > 0 && total > cap,
     measured,
   };
