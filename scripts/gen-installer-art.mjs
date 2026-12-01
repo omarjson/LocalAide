@@ -1,15 +1,15 @@
-// Builds the installer artwork from the LocalAide ghost in public/logo.svg:
+// Builds the installer artwork from the LocalAide LA monogram in public/logo.svg:
 //
-//   build/installer/nsis-header.bmp    150x57   Windows installer header
-//   build/installer/nsis-sidebar.bmp   164x314  Windows welcome/finish pages
-//   build/installer/dmg-background.png 660x400  macOS disk image window (2x, 144 dpi)
-//   build/installer/icon-macos.svg     macOS icon source (Apple grid padding)
+//   src-tauri/installer/nsis-header.bmp    150x57   Windows installer header
+//   src-tauri/installer/nsis-sidebar.bmp   164x314  Windows welcome/finish pages
+//   src-tauri/installer/dmg-background.png 660x400  macOS disk image window (2x, 144 dpi)
+//   src-tauri/installer/icon-macos.svg     macOS icon source (Apple grid padding)
 //
 // Run it after changing the logo:
 //   npx -y -p @resvg/resvg-js node scripts/gen-installer-art.mjs
 // (or install @resvg/resvg-js anywhere on NODE_PATH). The outputs land in
-// build/installer/ and are not referenced by the electron-builder config
-// (the default icons are used), so normal builds do not need this script.
+// src-tauri/installer/ (committed; tauri.conf.json points at them), so normal
+// builds do not need this script. App icons come from scripts/gen-icons.mjs.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,29 +20,25 @@ const require = createRequire(import.meta.url);
 const { Resvg } = require("@resvg/resvg-js");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const out = join(root, "build", "installer");
+const out = join(root, "src-tauri", "installer");
 mkdirSync(out, { recursive: true });
 
 const logo = readFileSync(join(root, "public", "logo.svg"), "utf8");
-// Everything inside <svg>, minus the title, description and background tile.
-const ghost = logo
-  .replace(/^[\s\S]*?<svg[^>]*>/, "")
-  .replace(/<\/svg>\s*$/, "")
-  .replace(/<title[\s\S]*?<\/title>/, "")
-  .replace(/<desc[\s\S]*?<\/desc>/, "")
-  .replace(/<rect width="512" height="512"[^>]*\/>/, "");
+// The monogram's paths (1000x1000 viewBox, transparent background).
+const mark = (logo.match(/<path[^>]*\/>/g) ?? []).join("\n");
+if (mark.split("<path").length !== 4) throw new Error("public/logo.svg: expected 3 paths");
 
 const INK = "#120d1a";
 const PLUM = "#1f1630";
 const BONE = "#f3ead8";
-const EMBER = "#ff7a1a";
+const EMBER = "#FA7C25";
 const FONT = "Segoe UI, Noto Sans, Helvetica, Arial, sans-serif";
 
-/** The ghost at (x, y), size px square, optionally on its dark tile. */
-const ghostAt = (x, y, size, tile = false) => `
-  <g transform="translate(${x} ${y}) scale(${size / 512})">
-    ${tile ? `<rect width="512" height="512" rx="112" fill="${INK}"/>` : ""}
-    ${ghost}
+/** The monogram at (x, y), size px square, optionally on its dark tile. */
+const markAt = (x, y, size, tile = false) => `
+  <g transform="translate(${x} ${y}) scale(${size / 1000})">
+    ${tile ? `<rect width="1000" height="1000" rx="220" fill="${INK}"/>` : ""}
+    ${mark}
   </g>`;
 
 const render = (svg, width) =>
@@ -81,13 +77,13 @@ function toBmp(image) {
   return buf;
 }
 
-// Windows header: white like the installer page, ghost tile on the right.
+// Windows header: white like the installer page, monogram tile on the right.
 const header = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="57" viewBox="0 0 150 57">
   <rect width="150" height="57" fill="#ffffff"/>
-  ${ghostAt(99, 6, 45, true)}
+  ${markAt(99, 6, 45, true)}
 </svg>`;
 
-// Windows sidebar: dark, the ghost, the name and a stitched seam.
+// Windows sidebar: dark, the monogram, the name and a stitched seam.
 const sidebar = `<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314" viewBox="0 0 164 314">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
@@ -101,7 +97,7 @@ const sidebar = `<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314
   </defs>
   <rect width="164" height="314" fill="url(#bg)"/>
   <rect width="164" height="200" fill="url(#glow)"/>
-  ${ghostAt(32, 46, 100)}
+  ${markAt(32, 46, 100)}
   <text x="82" y="186" text-anchor="middle" font-family="${FONT}" font-size="20" font-weight="600" fill="${BONE}">LocalAide</text>
   <text x="82" y="208" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${BONE}" fill-opacity="0.72">Private AI that runs</text>
   <text x="82" y="223" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${BONE}" fill-opacity="0.72">on your computer</text>
@@ -134,7 +130,7 @@ const dmg = `<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" vi
   </defs>
   <rect width="660" height="400" fill="url(#bg)"/>
   <rect width="660" height="400" fill="url(#glow)"/>
-  ${ghostAt(28, 24, 30, true)}
+  ${markAt(28, 24, 30, true)}
   <text x="68" y="38" font-family="${FONT}" font-size="15" font-weight="700" fill="${INK}">LocalAide</text>
   <text x="68" y="53" font-family="${FONT}" font-size="10.5" fill="${INK}" fill-opacity="0.55">Private AI that runs on your Mac</text>
   ${well(180, 190)}
@@ -166,9 +162,9 @@ function retinaPng(png) {
 
 // macOS icons sit on an 824px rounded square inside a 1024px canvas.
 const macIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <g transform="translate(100 100) scale(${824 / 512})">
-    <rect width="512" height="512" rx="115" fill="${INK}"/>
-    ${ghost}
+  <g transform="translate(100 100) scale(${824 / 1000})">
+    <rect width="1000" height="1000" rx="225" fill="${INK}"/>
+    ${mark}
   </g>
 </svg>`;
 

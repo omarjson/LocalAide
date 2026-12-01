@@ -63,7 +63,7 @@ Search is BM25 keyword search over SQLite FTS5 by default; with the local embedd
 - **Local diagnostics**: Settings → About shows process uptime, resident memory, backend-call timings and log sizes, with a **Copy diagnostics** button that assembles a redacted, review-first report from the health snapshot, the two log tails and the last 200 backend calls. Nothing is uploaded.
 - **Keyboard-complete navigation**: see the matrix below.
 - **Accessibility**: WCAG 2.2 AA is the target. Text and border contrast are audited against the design tokens ([docs/evidence/a11y.md](docs/evidence/a11y.md)) — meaningful borders now clear 3:1 through a dedicated `edge` ramp in both themes, and the on-screen re-measure is the open item. Focus rings, `aria-live` streaming, and reduced-motion support are in place.
-- **Dark and light themes**: the stitched-ghost dark palette is the designed default; a light theme (bone paper, darkened accents, same semantic tokens) can be switched in Settings and persists. The light theme has not yet been eyeballed on a real screen — dark remains the reference.
+- **Dark and light themes**: the near-black dark palette is the designed default; a light theme (bone paper, darkened accents, same semantic tokens) can be switched in Settings and persists. The light theme has not yet been eyeballed on a real screen — dark remains the reference.
 
 ## Hardware Requirements & Recommended Models
 
