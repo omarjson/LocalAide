@@ -560,14 +560,24 @@ export const cancelEngineDownload = () => {
 };
 
 /** Unpack with the system's tar (built into macOS, Linux and Windows 10+). */
-function untar(archive, into, kind) {
+export function untar(archive, into, kind) {
   return new Promise((resolve, reject) => {
     // bsdtar (Windows, macOS) reads zip files too; Linux needs the b/gz flags.
     const flag = kind === "tarbz2" ? "-xjf" : kind === "targz" ? "-xzf" : "-xf";
     const tar = process.platform === "win32" && process.env.SystemRoot
       ? path.join(process.env.SystemRoot, "System32", "tar.exe")
       : "tar";
-    const child = spawn(tar, [flag, archive, "-C", into], { windowsHide: true });
+    // --no-same-owner: the release tarballs ship files owned by the
+    // builder's uid/gid (1001). Restoring that ownership fails for a
+    // normal user — and in sandboxes even as root — and GNU tar then
+    // exits non-zero even though every file extracted fine. The app
+    // reads that exit code as a failed engine install, so no model can
+    // ever load. The extracted files belong to whoever runs the app,
+    // which is what we want anyway. (Linux, Dec 1 2026: the llama.cpp
+    // engine download failed on exactly this; the binaries worked when
+    // run by hand.) It must come before -f, or tar reads it as the
+    // archive name.
+    const child = spawn(tar, ["--no-same-owner", flag, archive, "-C", into], { windowsHide: true });
     let stderr = "";
     child.stderr?.on("data", (c) => (stderr += c.toString()));
     child.on("close", (code) => {
