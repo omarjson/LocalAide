@@ -33,8 +33,6 @@
     activeKey?: string | null;
     /** Picker keys, most recent first, for the Recent section. */
     recentKeys?: string[];
-    /** A started chat is bound to its provider; other providers are disabled. */
-    lockedProviderId?: string | null;
     /** The project folder this chat works in, for its per-project default. */
     folderName?: string | null;
     /** The picker key saved as this folder's default, if any. */
@@ -61,7 +59,6 @@
     onEffort,
     activeKey = null,
     recentKeys = [],
-    lockedProviderId = null,
     folderName = null,
     projectDefaultKey = null,
     onSetProjectDefault,
@@ -118,12 +115,10 @@
   const shown = $derived(viewing ?? (active ? providerKey(active) : providers[0]?.key ?? "local"));
   const provider = $derived(providers.find((p) => p.key === shown) ?? null);
   const list = $derived(providerModels(choices, shown, query, filters).slice().sort((a, b) => rank(providerKey(a)) - rank(providerKey(b))));
-  // A started chat is bound to its provider: other providers' models are
-  // disabled, and search never pulls them in from elsewhere.
-  const lockedOut = (m: ModelChoice) => lockedProviderId !== null && providerKey(m) !== lockedProviderId;
-  const lockedLabel = $derived(lockedProviderId ? (providers.find((p) => p.key === lockedProviderId)?.label ?? "its provider") : null);
+  // Any provider's models are pickable mid-chat now; the chat shows a
+  // divider line when the model changes instead of locking the picker.
   const elsewhere = $derived(
-    query.trim() && list.length === 0 && !lockedProviderId
+    query.trim() && list.length === 0
       ? (choices?.models ?? []).filter((m) => providerKey(m) !== shown && matchesModel(m, query, filters)).slice(0, 8)
       : [],
   );
@@ -224,7 +219,6 @@
   });
 
   const pick = (m: ModelChoice) => {
-    if (lockedOut(m)) return;
     if (compareOn) {
       toggleCompare(m.key);
       return;
@@ -339,7 +333,7 @@
         <div class="min-h-0 flex-1 overflow-y-auto">
         <div class="p-1.5" role="listbox" aria-label="Providers">
           {#each providers as p (p.key)}
-            <button type="button" role="option" aria-selected={p.key === shown} disabled={lockedProviderId !== null && p.key !== lockedProviderId} class="prov-row" onclick={() => { viewing = p.key; view = "models"; query = ""; void tick().then(() => searchEl?.focus()); }}>
+            <button type="button" role="option" aria-selected={p.key === shown} class="prov-row" onclick={() => { viewing = p.key; view = "models"; query = ""; void tick().then(() => searchEl?.focus()); }}>
               <span class="prov-icon"><Icon name={p.key === "local" ? "computer" : p.router ? "plug" : "cloud"} class="h-3.5 w-3.5" /></span>
               <span class="min-w-0 flex-1 truncate text-sm text-ink-100">{p.label}</span>
               {#if p.badge}<span class="badge">{p.badge}</span>{/if}
@@ -376,15 +370,12 @@
           {/if}
         </div>
       {:else}
-        <button type="button" class="prov-head" disabled={lockedProviderId !== null} onclick={() => (view = "providers")} aria-label={`Provider: ${provider?.label ?? "This computer"}. Change provider`}>
+        <button type="button" class="prov-head" onclick={() => (view = "providers")} aria-label={`Provider: ${provider?.label ?? "This computer"}. Change provider`}>
           <span class="prov-icon"><Icon name={shown === "local" ? "computer" : provider?.router ? "plug" : "cloud"} class="h-3.5 w-3.5" /></span>
           <span class="min-w-0 flex-1 truncate text-left text-sm font-semibold text-ink-50">{provider?.label ?? "This computer"}</span>
           {#if provider?.badge}<span class="badge">{provider.badge}</span>{/if}
           <Icon name="chevron-right" class="h-4 w-4 text-ink-500" />
         </button>
-        {#if lockedLabel}
-          <p class="border-b border-ink-800 px-3 py-2 text-xs leading-5 text-ink-400">This chat continues on {lockedLabel}. Start a new chat to switch provider.</p>
-        {/if}
 
         <div class="flex items-center gap-2 px-3 pb-1 pt-2.5">
           <span class="text-xs font-semibold text-ink-500">Models</span>
@@ -421,7 +412,7 @@
           {/if}
           {#each entries as { m, header }, index (m.key)}
             {#if header}<div class="px-2.5 pb-1 pt-2 text-xs font-semibold text-ink-500">{header}</div>{/if}
-            <div id={`model-opt-${index}`} data-index={index} role="option" aria-selected={isChatActive(m)} aria-disabled={lockedOut(m)} tabindex="-1" onclick={() => pick(m)} onkeydown={(e) => { if (e.key === " ") { e.preventDefault(); pick(m); } }} onmousemove={() => (cursor = index)} class={`row ${index === cursor ? "row-cursor" : ""} ${isChatActive(m) ? "row-active" : ""} ${lockedOut(m) ? "row-locked" : ""}`} title={lockedOut(m) ? "This chat continues on another provider" : undefined}>
+            <div id={`model-opt-${index}`} data-index={index} role="option" aria-selected={isChatActive(m)} tabindex="-1" onclick={() => pick(m)} onkeydown={(e) => { if (e.key === " ") { e.preventDefault(); pick(m); } }} onmousemove={() => (cursor = index)} class={`row ${index === cursor ? "row-cursor" : ""} ${isChatActive(m) ? "row-active" : ""}`}>
               {#if compareOn}<span class={`compare-box ${compareKeys.includes(m.key) ? "compare-box-on" : ""}`} aria-hidden="true">{#if compareKeys.includes(m.key)}<Icon name="check" class="h-3 w-3" />{/if}</span>{/if}
               <span class="min-w-0 flex-1">
                 <span class={`block truncate text-sm ${isChatActive(m) ? "font-semibold text-ink-50" : "text-ink-100"}`} title={m.name}>{shortName(m)}</span>
@@ -610,10 +601,6 @@
     background: color-mix(in oklab, #f59e0b 18%, transparent);
     color: #fbbf24;
   }
-  .row-locked {
-    cursor: not-allowed;
-    opacity: 0.45;
-  }
   .compare-box {
     display: grid;
     height: 1.1rem;
@@ -653,8 +640,7 @@
   .fanout-btn:disabled {
     opacity: 0.5;
   }
-  .prov-row:disabled,
-  .prov-head:disabled {
+  .prov-row:disabled {
     cursor: not-allowed;
     opacity: 0.45;
   }

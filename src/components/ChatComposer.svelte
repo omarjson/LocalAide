@@ -118,8 +118,6 @@
     onEffortChange: (effort: string) => void;
     /** Picker keys, most recent first, for the Recent section. */
     recentKeys: string[];
-    /** A started chat is bound to its provider; other providers are disabled. */
-    lockedProviderId: string | null;
     /** The project folder this chat works in, for its per-project default. */
     folderName: string | null;
     /** The picker key saved as this folder's default, if any. */
@@ -130,7 +128,7 @@
     onPickerOpen: () => void;
     /** Compare mode picked these models; fan one prompt out to them. */
     onFanout: (keys: string[]) => void;
-    /** The models @model may offer; a locked chat only offers its provider. */
+    /** The models @model may offer. */
     mentionChoices: ModelChoices | null;
     onCompact: () => void;
     onFocusComposer: () => void;
@@ -222,7 +220,6 @@
     onChangeApprovalMode,
     onEffortChange,
     recentKeys,
-    lockedProviderId,
     folderName,
     projectDefaultKey,
     onSetProjectDefault,
@@ -392,7 +389,6 @@
           onManageProviders={moduleOn("online") ? onOpenAddProvider : undefined}
           onGetModels={onGetModels}
           {recentKeys}
-          {lockedProviderId}
           {folderName}
           {projectDefaultKey}
           {onSetProjectDefault}

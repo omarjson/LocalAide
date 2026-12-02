@@ -1176,6 +1176,8 @@ const commands = {
   goal_pause: guard(async (args) => goal.goalPause(args.id)),
   goal_block: guard(async (args) => goal.goalBlock(args.id)),
   goal_resume: guard(async (args) => goal.goalResume(args.id)),
+  goal_update: guard(async (args) => goal.goalUpdate(args.id, args.objective, args.budget)),
+  goal_delete: guard(async (args) => goal.goalDelete(args.id)),
 
   // Automations
   automations_list: guard(async () => automations.automationsList()),

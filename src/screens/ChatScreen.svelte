@@ -21,7 +21,7 @@
   import ToolApprovalModal from "../components/ToolApprovalModal.svelte";
   import ChatSettingsSheet from "../components/ChatSettingsSheet.svelte";
   import ChatSearchBar from "../components/ChatSearchBar.svelte";
-  import type { ApprovalMode, Automation, ChatAttachment, CloudConfigStatus, ChatMessage, ChatModeId, ChatThread, EngineStatusEvent, McpServer, MessagePart, ModelChoice, ModelChoices, Skill, Starter, ToolAction, ToolExecutionResponse, UsageSpend } from "../lib/api/bindings";
+  import type { ApprovalMode, Automation, ChatAttachment, CloudConfigStatus, ChatMessage, ChatModeId, ChatThread, EngineStatusEvent, Goal, McpServer, MessagePart, ModelChoice, ModelChoices, Skill, Starter, ToolAction, ToolExecutionResponse, UsageSpend } from "../lib/api/bindings";
   import MessageBubble from "../components/MessageBubble.svelte";
   import ChatHeader from "../components/ChatHeader.svelte";
   import ChatEmptyState from "../components/ChatEmptyState.svelte";
@@ -38,7 +38,12 @@
   import { loadRecentModels, recordRecentModel, saveRecentModels } from "../lib/recentModels";
   import { clearProjectDefault, defaultFor, loadProjectDefaults, saveProjectDefaults, setProjectDefault, type ProjectDefault } from "../lib/projectDefaults";
   import { pendingSnapshot, takePendingSnapshot } from "../lib/snapshots.svelte";
-  import { providerKey, resolveChoreModel } from "../lib/modelPicker";
+  import { resolveChoreModel } from "../lib/modelPicker";
+  import { modelSwitchDivider } from "../lib/modelSwitch";
+  import { advanceGoal, decideNext, type StopReason } from "../lib/goalRunner.svelte";
+  import { DEFAULT_GOAL_BUDGET, parseGoalCommand } from "../lib/goalBar";
+  import GoalBar from "../components/GoalBar.svelte";
+  import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import { folderName } from "../lib/chatGroups";
   import FanoutDialog from "../components/FanoutDialog.svelte";
   import { cleanTitle, isGoodTitle } from "../lib/chatTitle";
@@ -265,13 +270,10 @@
     }
   });
   const onlineChoice = $derived(activeChoice && activeChoice.provider_id !== null ? activeChoice : null);
-  // A started chat is bound to its provider (GOAT's lockedProvider): once a
-  // chat has messages, the picker disables other providers' models.
-  const lockedProviderId = $derived(messages.length > 0 && activeChoice ? providerKey(activeChoice) : null);
-  // @model only offers the locked provider's models in a started chat.
-  const mentionChoices = $derived(
-    !choices || !lockedProviderId ? choices : { ...choices, models: choices.models.filter((m) => providerKey(m) === lockedProviderId) },
-  );
+  // Model switching is free now: a started chat is not bound to its first
+  // provider. @model offers every model; a switch drops a divider line in
+  // the transcript instead of locking the picker.
+  const mentionChoices = $derived(choices);
   // Whether a local model is loaded in the engine right now.
   let engineLoaded = $state(false);
   let chatError = $state<string | null>(null);
@@ -1006,7 +1008,7 @@
     const lines: string[] = [];
     if (compactionSummary) lines.push(`Previous summary:\n${compactionSummary}`);
     const rendered = cut
-      .filter((m) => m.content.trim() && !m.steer)
+      .filter((m) => m.content.trim() && !m.steer && !m.divider)
       .map((m) => `${m.role}: ${m.content.slice(0, 2000)}`)
       .join("\n");
     if (!rendered && !compactionSummary) return;
@@ -1073,10 +1075,11 @@
     measuredModel = null;
     lastCacheRate = null;
   };
-  // Steering notes show in the transcript but are never sent to the model,
-  // so they do not count toward the window, the meter or the fit checks.
+  // Steering notes and model-switch dividers show in the transcript but
+  // are never sent to the model, so they do not count toward the window,
+  // the meter or the fit checks.
   // (Compaction itself keeps the real array: its cut is an index into it.)
-  const sentMessages = $derived(messages.filter((m) => !m.steer));
+  const sentMessages = $derived(messages.filter((m) => !m.steer && !m.divider));
   // A stopped answer waits for Resume. Set when the user stops it (or the
   // run reports cancelled); any new send clears it. Lives in `run`.
 
@@ -1389,6 +1392,15 @@
     planReady = false;
     lastCacheRate = null;
     run.stoppedAnswer = false;
+    // "/goal …" starts a goal instead of asking the model. Only for a fresh
+    // send: a resend, a queued draft or a resume is never a goal command.
+    if (!resend && !fromQueue && !resume) {
+      const objective = parseGoalCommand(userMsg);
+      if (objective) {
+        void startGoalFromChat(objective, userMsg);
+        return;
+      }
+    }
     const sentInMode = approvalMode;
     // Questions left open count as moved past; they stay answerable.
     for (const m of messages) {
@@ -1411,7 +1423,7 @@
     const history = $state
       .snapshot(priorMessages)
       .slice(historyFrom)
-      .filter((m) => m.content.trim() && !m.error && !m.steer && !m.content.startsWith("[Chat Error"))
+      .filter((m) => m.content.trim() && !m.error && !m.steer && !m.divider && !m.content.startsWith("[Chat Error"))
       .map((m) => ({
         role: m.role,
         content: m.content,
@@ -1893,13 +1905,12 @@
   };
 
   // Make the chosen model the one that answers. A local model loads first.
+  // Switching mid-chat is free: a divider line marks the switch in the
+  // transcript, so the reader knows answers after it may differ in quality.
   const selectModel = async (choice: ModelChoice) => {
-    // A started chat is bound to its provider; switching provider needs a new chat.
-    if (lockedProviderId && providerKey(choice) !== lockedProviderId) {
-      showToast(`This chat continues on ${activeChoice?.provider_label ?? "its provider"}. Start a new chat to switch provider.`);
-      return;
-    }
     if (activeThreadId && chatModels[activeThreadId] === choice.key) return;
+    const previous = activeChoice;
+    const hadMessages = messages.length > 0;
     pickerBusy = true;
     try {
       choices = await api.setChatTarget({ provider_id: choice.provider_id, model: choice.model });
@@ -1912,11 +1923,202 @@
       recentKeys = recordRecentModel(recentKeys, choice.key);
       saveRecentModels(recentKeys);
       modelNotice = null;
+      if (hadMessages && previous && previous.key !== choice.key) {
+        messages.push(modelSwitchDivider(previous.name, choice.name));
+        void persistCurrentThread();
+      }
     } catch (e: unknown) {
       sendFailed = false;
       chatError = `${choice.name} could not be used: ${errorMessage(e)}`;
     } finally {
       pickerBusy = false;
+    }
+  };
+
+  // --- Running goal (/goal) -----------------------------------------------
+  // A goal started from this chat runs in the background until it finishes,
+  // runs out of steps, or the user pauses or exits it. The bar above the
+  // composer shows its title, tokens used and elapsed time. The loop mirrors
+  // GoalPanel's runAll/runTurn: one model turn per recorded step, and the
+  // step budget — not a turn cap — bounds the run.
+  interface GoalRunState {
+    goal: Goal;
+    tokensUsed: number;
+    startedAt: number;
+    running: boolean;
+    status: string;
+  }
+  let goalRun = $state<GoalRunState | null>(null);
+  let goalRunController: AbortController | null = null;
+  let goalRunSteps = $state<string[]>([]);
+  let goalExitArmed = $state(false);
+
+  const goalStopText = (reason: StopReason): string =>
+    ({
+      budget_exhausted: "Step budget used up — goal paused.",
+      blocked: "Goal is marked blocked.",
+      paused: "Goal is paused.",
+      completed: "Goal completed.",
+      abandoned: "Goal was abandoned.",
+    })[reason];
+
+  // Persist a pause. Best-effort: the run already stopped, so a failed save
+  // must not hide that. Only moves an active goal.
+  const persistGoalPause = async () => {
+    const s = goalRun;
+    if (!s || s.goal.status !== "active") return;
+    try {
+      const g = await api.goalPause(s.goal.id);
+      const s2 = goalRun;
+      if (s2) goalRun = { ...s2, goal: g };
+    } catch {
+      // The run already stopped; the status just stays active.
+    }
+  };
+
+  // One model turn for the running goal. Returns true only when a step was
+  // actually recorded, so a stop on blocked / completion / error /
+  // cancellation needs no extra flag.
+  const runGoalTurn = async (controller: AbortController): Promise<boolean> => {
+    const current = goalRun;
+    if (!current) return false;
+    const decision = decideNext(current.goal, goalRunSteps, false);
+    if (decision.kind === "stop") {
+      if (decision.reason === "budget_exhausted") await persistGoalPause();
+      const s = goalRun;
+      if (s) goalRun = { ...s, running: false, status: goalStopText(decision.reason) };
+      return false;
+    }
+    const s0 = goalRun;
+    if (s0) goalRun = { ...s0, running: true, status: "Running the next step…" };
+    const result = await advanceGoal({
+      goal: current.goal,
+      steps: goalRunSteps,
+      onStatus: (label) => {
+        const s = goalRun;
+        if (s) goalRun = { ...s, status: label };
+      },
+      onUsage: (usage) => {
+        const s = goalRun;
+        if (s) goalRun = { ...s, tokensUsed: s.tokensUsed + usage.promptTokens + usage.completionTokens };
+      },
+      signal: controller.signal,
+    });
+    if (result.recorded) {
+      goalRunSteps = [...goalRunSteps, result.summary];
+      // A pause requested mid-turn wins over the fresh step: the step is
+      // saved in the database, the goal stays paused.
+      const s = goalRun;
+      if (s && s.goal.status === "active") goalRun = { ...s, goal: result.goal };
+      return true;
+    }
+    if (controller.signal.aborted) {
+      await persistGoalPause();
+      const s = goalRun;
+      if (s) goalRun = { ...s, running: false, status: "Paused by you." };
+      return false;
+    }
+    // A refused permission pauses the goal: the backend tells the model
+    // "The user declined this action", so the answer carries those words.
+    if (result.answer.includes("declined this action")) {
+      await persistGoalPause();
+      const s = goalRun;
+      if (s) goalRun = { ...s, running: false, status: "Paused: a permission was declined." };
+      return false;
+    }
+    const s = goalRun;
+    if (s) goalRun = { ...s, running: false, status: "Stopped: the answer had no progress to record." };
+    return false;
+  };
+
+  // "Run until done": keep going while the goal is active and has budget.
+  const runGoalLoop = async () => {
+    if (!goalRun || goalRun.running) return;
+    const controller = new AbortController();
+    goalRunController = controller;
+    try {
+      while (goalRun && goalRun.goal.status === "active") {
+        const recorded = await runGoalTurn(controller);
+        if (!recorded) return;
+      }
+      const s = goalRun;
+      if (s) {
+        goalRun =
+          s.goal.status === "completed"
+            ? { ...s, running: false, status: "Goal completed." }
+            : { ...s, running: false, status: "Stopped." };
+      }
+    } catch (e: unknown) {
+      await persistGoalPause();
+      const s = goalRun;
+      if (s) goalRun = { ...s, running: false, status: `Paused after an error: ${errorMessage(e)}` };
+    } finally {
+      goalRunController = null;
+    }
+  };
+
+  // "/goal <objective>" (or the "My goal is: …" text the slash command
+  // inserts) starts a goal in this chat instead of asking the model.
+  const startGoalFromChat = async (objective: string, userText: string) => {
+    if (goalRun) {
+      showToast("A goal is already running — pause or exit it first.");
+      return;
+    }
+    messages.push({ role: "user", content: userText, ts: Date.now() });
+    await persistCurrentThread();
+    if (!activeThreadId) return;
+    try {
+      const goal = await api.goalStart(activeThreadId, objective, DEFAULT_GOAL_BUDGET);
+      goalRunSteps = [];
+      goalRun = { goal, tokensUsed: 0, startedAt: Date.now(), running: false, status: "Starting…" };
+      scrollToBottom(true);
+      void runGoalLoop();
+    } catch (e: unknown) {
+      showToast(`The goal could not start: ${errorMessage(e)}`, "error");
+    }
+  };
+
+  const pauseGoalRun = async () => {
+    goalRunController?.abort();
+    await persistGoalPause();
+    const s = goalRun;
+    if (s) goalRun = { ...s, running: false, status: "Paused by you." };
+  };
+
+  const resumeGoalRun = async () => {
+    const s = goalRun;
+    if (!s || (s.goal.status !== "paused" && s.goal.status !== "blocked")) return;
+    try {
+      const g = await api.goalResume(s.goal.id);
+      goalRun = { ...s, goal: g, running: false, status: "Resuming…" };
+      void runGoalLoop();
+    } catch (e: unknown) {
+      showToast(`The goal could not resume: ${errorMessage(e)}`, "error");
+    }
+  };
+
+  const saveGoalEdit = async (objective: string, budget: number) => {
+    const s = goalRun;
+    if (!s) return;
+    try {
+      const g = await api.goalUpdate(s.goal.id, objective, budget);
+      goalRun = { ...s, goal: g };
+    } catch (e: unknown) {
+      showToast(`The goal could not be edited: ${errorMessage(e)}`, "error");
+    }
+  };
+
+  const exitGoalRun = async () => {
+    goalExitArmed = false;
+    goalRunController?.abort();
+    const s = goalRun;
+    goalRun = null;
+    goalRunSteps = [];
+    if (!s) return;
+    try {
+      await api.goalDelete(s.goal.id);
+    } catch (e: unknown) {
+      showToast(`The goal could not be deleted: ${errorMessage(e)}`, "error");
     }
   };
 
@@ -2402,6 +2604,7 @@
                   attachments={msg.attachments}
                   model={msg.model}
                   steer={msg.steer}
+                  divider={msg.divider}
                   approvals={idx === messages.length - 1 ? approvals : {}}
                   approvalsPaused={!active}
                   onDecide={(toolId, decision) => void decideTool(toolId, decision)}
@@ -2484,6 +2687,20 @@
     {/if}
   {/if}
 
+  {#if goalRun && goalRun.goal.thread_id === activeThreadId}
+    <GoalBar
+      goal={goalRun.goal}
+      tokensUsed={goalRun.tokensUsed}
+      startedAt={goalRun.startedAt}
+      running={goalRun.running}
+      status={goalRun.status}
+      onPause={() => void pauseGoalRun()}
+      onResume={() => void resumeGoalRun()}
+      onSaveEdit={(objective, budget) => void saveGoalEdit(objective, budget)}
+      onExit={() => (goalExitArmed = true)}
+    />
+  {/if}
+
   <ChatComposer
     {run}
     {railOpen}
@@ -2563,7 +2780,6 @@
     onToggleFavorite={(key) => void toggleFavorite(key)}
     onRefreshProvider={(id) => void refreshProvider(id)}
     recentKeys={recentKeys}
-    lockedProviderId={lockedProviderId}
     folderName={activeFolder ? folderName(activeFolder) : null}
     projectDefaultKey={activeFolder ? (projectDefaults[activeFolder]?.model_key ?? null) : null}
     onSetProjectDefault={saveProjectDefaultForFolder}
@@ -2613,5 +2829,15 @@
   />
 
   <SubagentTranscript agent={transcriptAgent} onClose={() => (transcriptAgent = null)} />
+
+  {#if goalExitArmed && goalRun}
+    <ConfirmDialog
+      title="Delete this goal?"
+      message={`“${goalRun.goal.objective}” will be deleted, including the steps it already recorded. This cannot be undone.`}
+      confirmLabel="Delete goal"
+      onConfirm={() => void exitGoalRun()}
+      onCancel={() => (goalExitArmed = false)}
+    />
+  {/if}
 
 </div>

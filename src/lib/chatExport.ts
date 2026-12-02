@@ -64,6 +64,11 @@ export function conversationMarkdown(messages: ChatMessage[], opts: ExportOption
   if (opts.systemPrompt?.trim()) lines.push(`**System prompt:** ${opts.systemPrompt.trim()}`, "", "---", "");
 
   for (const m of messages) {
+    // A model-switch divider exports as its own line, not as an answer.
+    if (m.divider) {
+      if (m.content.trim()) lines.push(`*${m.content.trim()}*`, "");
+      continue;
+    }
     const who = m.role === "user" ? "You" : `LocalAide${m.model ? ` · ${m.model}` : ""}`;
     lines.push(`## ${who}${m.error ? " (failed)" : ""}`, "");
     for (const a of m.attachments ?? []) {

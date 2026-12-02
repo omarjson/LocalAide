@@ -111,6 +111,30 @@ export function goalResume(id) {
   return setState(id, "active");
 }
 
+/** Change a goal's objective and step budget. Only while it can still run. */
+export function goalUpdate(id, objective, budget) {
+  const goal = required(id);
+  if (goal.status === "completed" || goal.status === "abandoned") {
+    throw AppError.invalidInput("A finished goal cannot be edited.");
+  }
+  const clean = String(objective ?? "").trim();
+  if (!clean) throw AppError.invalidInput("A goal needs an objective.");
+  const budgetNum = Math.round(Number(budget) || 0);
+  if (budgetNum < 0) throw AppError.invalidInput("A goal's budget cannot be negative.");
+  run(`UPDATE goals SET objective = ?, budget = ? WHERE id = ?`, clean, budgetNum, String(id));
+  return required(id);
+}
+
+/** Delete a goal and its recorded steps. A running goal is the caller's to stop first. */
+export function goalDelete(id) {
+  const goal = required(id);
+  tx(() => {
+    run(`DELETE FROM goal_steps WHERE goal_id = ?`, goal.id);
+    run(`DELETE FROM goals WHERE id = ?`, goal.id);
+  });
+  return goal;
+}
+
 /** Progress lines already recorded for a goal, oldest first. */
 export function goalSteps(id) {
   if (!get(`SELECT id FROM goals WHERE id = ?`, String(id))) return [];

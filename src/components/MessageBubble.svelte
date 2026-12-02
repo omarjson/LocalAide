@@ -78,6 +78,8 @@
     collapseLong?: boolean;
     /** A steering note sent to a running answer: shown small, on the left. */
     steer?: boolean;
+    /** A model-switch divider line: shown as a centered rule, not a bubble. */
+    divider?: boolean;
   }
 
   let {
@@ -114,6 +116,7 @@
     onAnswerDeferred,
     collapseLong = false,
     steer = false,
+    divider = false,
   }: Props = $props();
 
   // A long question starts collapsed when the reading setting is on and
@@ -223,7 +226,15 @@
   const timeLabel = $derived(ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 </script>
 
-{#if role === "user"}
+{#if divider}
+  <!-- A model switch mid-chat: a rule, not a bubble — same shape as the
+       compact-history separator below in ChatScreen. -->
+  <div class="my-2 flex items-center gap-3 text-xs text-ink-500" role="separator" aria-label={content}>
+    <span class="h-px flex-1 bg-ink-800"></span>
+    <span class="flex items-center gap-1.5"><Icon name="refresh" class="h-3.5 w-3.5" />{content}</span>
+    <span class="h-px flex-1 bg-ink-800"></span>
+  </div>
+{:else if role === "user"}
   <div class={`group flex ${steer ? "justify-start" : "justify-end"}`} in:fly={{ y: 6, duration: dur(motion.base), easing: motion.enter }}>
     {#if branchCount > 0}
       <div class="mb-1 flex w-full items-center justify-end gap-2 text-xs text-ink-500">
