@@ -124,6 +124,8 @@ export interface ChatMessage {
   error?: boolean;
   /** A steering note sent to a running answer. Shown in the transcript, never sent back as history. */
   steer?: boolean;
+  /** A model-switch divider line. Shown in the transcript, never sent back as history. */
+  divider?: boolean;
 }
 
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";

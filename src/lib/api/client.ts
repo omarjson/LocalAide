@@ -1775,6 +1775,16 @@ export class ApiClient {
     return invoke<Goal>("goal_resume", { id });
   }
 
+  /** Change a goal's objective and step budget. */
+  async goalUpdate(id: string, objective: string, budget: number): Promise<Goal> {
+    return invoke<Goal>("goal_update", { id, objective, budget });
+  }
+
+  /** Delete a goal and its recorded steps. */
+  async goalDelete(id: string): Promise<Goal> {
+    return invoke<Goal>("goal_delete", { id });
+  }
+
   // Usage ledger (commands/usage_ledger.rs). The rate is caller-supplied;
   // the backend never invents a per-model price.
   async usageRecord(req: UsageRecordRequest): Promise<UsageLedgerEntry> {

@@ -150,6 +150,8 @@ export interface AdvanceGoalOptions {
   /** Defaults to the real API client; tests can inject a client. */
   client?: GoalChatClient;
   onStatus?: (label: string) => void;
+  /** Tokens spent by one turn, from its done event — so a running goal can show its total. */
+  onUsage?: (usage: { promptTokens: number; completionTokens: number }) => void;
   /** Stop button: cancels the in-flight chat job once its id is known. */
   signal?: AbortSignal;
 }
@@ -203,6 +205,10 @@ export async function advanceGoal(
       options.onStatus?.(event.payload.label);
     } else if (event.type === "done") {
       finishReason = event.payload.finish_reason;
+      options.onUsage?.({
+        promptTokens: event.payload.prompt_tokens ?? 0,
+        completionTokens: event.payload.total_tokens ?? 0,
+      });
       if (!settled) {
         settled = true;
         resolveDone(answer);
