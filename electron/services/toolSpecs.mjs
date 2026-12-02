@@ -178,16 +178,25 @@ export const TOOLS = {
 };
 
 /** Which tools a chat offers, from its switches and approval mode. */
-export function toolsFor({ useWeb, useRecall, useFiles, useSkills, useShell, useSubagents = false, allowWeb = true }) {
+export function toolsFor({ useWeb, useRecall, useFiles, useSkills, useShell, useSubagents = false, allowWeb = true, readOnly = false }) {
   const names = [];
   if (useWeb && allowWeb) names.push("web_search", "read_url");
   if (useRecall) names.push("recall");
-  if (useFiles) names.push("read_file", "write_file", "list_files", "save_note");
-  if (useSkills) names.push("learn_skill");
-  if (useShell) names.push("run_command");
-  if (useSubagents) names.push("subagent");
-  names.push("ask_user", "todo_write");
+  if (useFiles) names.push("read_file", ...(readOnly ? [] : ["write_file"]), "list_files", ...(readOnly ? [] : ["save_note"]));
+  if (useSkills && !readOnly) names.push("learn_skill");
+  if (useShell && !readOnly) names.push("run_command");
+  if (useSubagents && !readOnly) names.push("subagent");
+  if (!readOnly) names.push("ask_user", "todo_write");
   return names.filter((n) => n in TOOLS);
+}
+
+/**
+ * The tools a sub-agent gets: read-only, web + notes + files. It can look
+ * things up and report back, never change anything, and never spawn its own
+ * sub-agents. useRecall follows the memory setting, like the main chat.
+ */
+export function subagentTools({ useRecall = true } = {}) {
+  return toolsFor({ useWeb: true, useRecall, useFiles: true, readOnly: true });
 }
 
 /** The OpenAI tool schemas for a set of names. */
