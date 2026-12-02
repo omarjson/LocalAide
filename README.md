@@ -48,6 +48,19 @@ The model catalog — 48 models with sizes, RAM fit and one-click download (Linu
 
 The 0.2.5 Electron shell is still on `main` as the fallback; the Tauri migration keeps every data-layer contract (config field names, flat `models/` files, `{index, message}` channel frames) so a user's data survives the switch.
 
+## Benchmarks
+
+Measured on rebuild #7 (Linux AppImage, 4-CPU / 8 GB VM, Tiny model `lfm2.5-350m-q4`) — full method and results in [docs/benchmarks.md](docs/benchmarks.md):
+
+| What | Result |
+|---|---|
+| App startup (launch → backend healthy) | ~7 s |
+| Engine first install | ~4.6 s |
+| First chat, time to first token | 4.2 s first question, 0.1–0.4 s on repeats (prompt cache) |
+| First chat, generation speed | 25.6 tok/s median |
+| Self-test ("Check my setup") | 4/4 PASS in 0.5 s |
+| Memory while the model is loaded | sidecar ~92 MB, engine ~315–354 MB |
+
 ## Table of Contents
 
 - [What is LocalAide?](#what-is-localaide)
@@ -75,7 +88,7 @@ Search is BM25 keyword search over SQLite FTS5 by default; with the local embedd
 
 - **Local chat**: token streaming with a working Stop control and `Esc` (cancellation applies at the next streamed token), conversation history in JSON thread files, and message actions (retry, edit-and-resend, copy, delete thread).
 - **Image input with vision models**: attach up to 4 images (PNG, JPEG, WEBP, GIF, 20 MB total); the sidecar loads the model's `mmproj` projector when one is present and rejects image input for text-only models.
-- **Opt-in online providers**: add an OpenAI-compatible provider with your own API key, or start from a preset list aggregated from the open 9Router registry — LLM7, Synthetic, Groq, Cerebras, NVIDIA NIM, OpenRouter, Chutes, Mistral, api.airforce, plus your own local Ollama (no key needed for proxies on this machine). Off by default; the key is stored in the OS keychain (the config file keeps only a `keyring:` marker), masked in the UI, and sent only to the provider's base URL.
+- **Opt-in online providers**: add an OpenAI-compatible provider with your own API key, or start from a preset list aggregated from the open 9Router registry — LLM7, Synthetic, Groq, Cerebras, NVIDIA NIM, OpenRouter, Chutes, Mistral, api.airforce, plus your own local Ollama (no key needed for proxies on this machine). Off by default; the key is stored in plain text in `~/.aiassistant/config.json` — keep that file private — masked in the UI, left out of backups unless you opt in, and sent only to the provider's base URL.
 - **Tools the model chooses, visible thinking, one model menu, MCP** ([ADR-0012](docs/adr/0012-chat-tools-and-mcp.md), 0.1.4): in chat the model decides when to search the web, read a page, search your notes, use a skill or read workspace files; each call shows as a card, and writes ask first. Thinking models show a collapsible "Thought for N s" block with an effort setting. The model menu lists local models and every online provider you switch on, with thinking, image and tool icons and the context size. Attach or drop files, and add MCP servers (local programs or web addresses) in Settings → Tools and MCP. Not yet driven against a real tool-calling model or MCP server; see the ADR.
 - **Web search & page reading** ([ADR-0011](docs/adr/0011-web-search.md)): the Search screen's Web mode searches the open internet. DuckDuckGo, Wikipedia, and the Jina Reader work keylessly out of the box; Exa and Firecrawl run after you paste an API key in Settings → Web search. Every request is an explicit click — nothing crawls in the background — and keys are stored locally, sent only to their own provider, and excluded from backups unless you opt in.
 - **Sliding-window context budget**: older turns are pruned when the conversation exceeds the model's context, preserving the system prompt, the retrieved context block, and the latest message.
