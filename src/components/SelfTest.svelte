@@ -39,7 +39,7 @@
   <div class="flex flex-wrap items-center gap-3 p-4">
     <div class="min-w-0 flex-1">
       <h4 class="text-[15px] font-semibold text-ink-50">Check my setup</h4>
-      <p class="mt-0.5 text-sm text-ink-400">Downloads the Tiny model if needed, loads it and gets one reply. You can run it again any time.</p>
+      <p class="mt-0.5 text-sm text-ink-400">Checks the selected model, loads it and gets one reply. Pick a model first if none is selected. You can run it again any time.</p>
     </div>
     {#if report}
       <span class={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-semibold ${report.passed ? "bg-emerald-500/10 text-emerald-400" : "bg-rose-500/10 text-rose-300"}`}>
