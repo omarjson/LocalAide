@@ -7,7 +7,7 @@ import { loadConfig, onlineAllowed } from "../core/config.mjs";
 import { AppError } from "../core/errors.mjs";
 import { log } from "../core/log.mjs";
 import { runTool, looksReadOnly } from "./tools.mjs";
-import { schemasFor, toolsFor, TOOLS } from "./toolSpecs.mjs";
+import { schemasFor, subagentTools, toolsFor, TOOLS } from "./toolSpecs.mjs";
 import { buildBody, complete, effortOf, readStream, thinkingAllowance, ToolCallAccumulator } from "./stream.mjs";
 import { engineStatus, localEndpoint } from "./engine.mjs";
 import { recordUsage } from "./usage.mjs";
@@ -708,38 +708,81 @@ function finishRun(
   });
 }
 
+// A sub-agent gets read-only tools only: it can search the web, read pages
+// and files, and recall notes — never change anything, never spawn its own
+// sub-agents. The loop is bounded so a chatty model cannot run forever.
+const SUBAGENT_MAX_STEPS = 10;
+const SUBAGENT_MAX_TOKENS = 4096;
+const SUBAGENT_SYSTEM_PROMPT =
+  "You are a research helper inside LocalAide. You can search the web, read pages, search your saved notes and read files on this computer — use those tools whenever the task needs facts you do not already know, then report the findings as compact text with the sources you used. You cannot change files or settings; say so if the task needs that.";
+
 /** Hands one self-contained job to a helper that works on its own. */
-async function runSubagent(target, call, args, emit, signal, parentThreadId = null) {
+export async function runSubagent(target, call, args, emit, signal, parentThreadId = null, deps = {}) {
+  const completeFn = deps.complete ?? complete;
+  const runToolFn = deps.runTool ?? runTool;
+  const memorySettings = loadConfig().memory_settings ?? {};
+  const memoryOn = memorySettings.enabled !== false && memorySettings.agent_access !== "none";
+  const toolSchemas = deps.tools ?? schemasFor(subagentTools({ useRecall: memoryOn }));
+  const allowed = new Set(toolSchemas.map((t) => t.function.name));
   subagentStart({ id: call.id, parentThreadId, title: String(args.title ?? "Subagent"), task: String(args.task ?? "") });
   const step = (text, tokens) => {
     subagentStep(call.id, text);
     emit({ type: "subagent_step", payload: { id: call.id, step: text, ...(tokens !== undefined ? { tokens } : {}) } });
   };
   step(`Starting: ${String(args.title ?? "a subtask")}`);
-  const result = await complete(target.url, {
-    bearer: target.bearer,
-    body: buildBody({
-      model: target.model,
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a read-only helper inside LocalAide. Complete the task you are given and report the result as compact text. You cannot change files or settings; say so if the task needs that.",
-        },
-        { role: "user", content: String(args.task ?? "") },
-      ],
-      maxTokens: 2048,
-      effort: { kind: "off", level: null },
-      tools: [],
-    }),
-    signal,
-  });
-  const tokens = (result.usage.prompt ?? 0) + (result.usage.completion ?? 0);
-  step("Reporting back", tokens || undefined);
+  const messages = [
+    { role: "system", content: SUBAGENT_SYSTEM_PROMPT },
+    { role: "user", content: String(args.task ?? "") },
+  ];
+  let totalTokens = 0;
+  let content = "";
+  for (let round = 0; round < SUBAGENT_MAX_STEPS; round += 1) {
+    if (signal?.aborted) break;
+    const result = await completeFn(target.url, {
+      bearer: target.bearer,
+      body: buildBody({
+        model: target.model,
+        messages,
+        maxTokens: SUBAGENT_MAX_TOKENS,
+        effort: { kind: "off", level: null },
+        tools: toolSchemas,
+      }),
+      signal,
+    });
+    totalTokens += (result.usage.prompt ?? 0) + (result.usage.completion ?? 0);
+    if (result.content) content = result.content;
+    const calls = (result.toolCalls ?? []).filter((c) => c.name);
+    if (calls.length === 0) break;
+    messages.push({
+      role: "assistant",
+      content: result.content || null,
+      tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
+    });
+    for (const toolCall of calls) {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(toolCall.arguments || "{}");
+      } catch {
+        parsed = {};
+      }
+      if (!allowed.has(toolCall.name)) {
+        const refused = "That tool is not available to a sub-agent.";
+        step(`Skipped ${toolCall.name}: not available to a sub-agent`);
+        messages.push({ role: "tool", tool_call_id: toolCall.id, content: refused });
+        continue;
+      }
+      const detail = String(parsed.query ?? parsed.url ?? parsed.path ?? "");
+      step(`Using ${toolCall.name}${detail ? `: ${detail.slice(0, 80)}` : ""}`);
+      const toolResult = await runToolFn(toolCall.name, parsed, { approved: true, signal });
+      const output = String(toolResult.output || toolResult.summary || "").slice(0, 60_000);
+      messages.push({ role: "tool", tool_call_id: toolCall.id, content: output || toolResult.summary });
+    }
+  }
+  step("Reporting back", totalTokens || undefined);
   const out = {
     ok: true,
     summary: String(args.title ?? "Subagent finished"),
-    output: result.content.trim() || "The helper had nothing to report.",
+    output: content.trim() || "The helper had nothing to report.",
   };
   subagentFinish(call.id, { summary: out.summary, output: out.output, ok: true });
   return out;
