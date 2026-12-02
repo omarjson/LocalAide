@@ -269,7 +269,11 @@ jobs:
           cache-on-failure: true
 
       # Signing and notarization turn on when the repository has these
-      # secrets. Without them the build is unsigned. See docs/release.md.
+      # secrets. Without them the build ad-hoc signs instead (see the
+      # APPLE_SIGNING_IDENTITY below): the app still warns in Gatekeeper
+      # on first open, but the entitlements from Entitlements.plist —
+      # microphone access for the webview — are embedded. A fully
+      # unsigned build drops them entirely. See docs/release.md.
       - name: Use the Apple signing secrets when they exist
         env:
           CSC_LINK: ${{ secrets.APPLE_CERTIFICATE }}
@@ -296,6 +300,15 @@ jobs:
       # through the API.
       - name: Build Tauri Package
         shell: bash
+        env:
+          # Ad-hoc signing ("-") needs no certificate and embeds the
+          # entitlements from src-tauri/Entitlements.plist into the app.
+          # Without any signature the entitlements are dropped entirely,
+          # and the webview's microphone stream opens silent on macOS.
+          # Gatekeeper still warns on first open, exactly like an
+          # unsigned build. A real Developer ID certificate, when one is
+          # ever configured, replaces this identity.
+          APPLE_SIGNING_IDENTITY: "-"
         run: |
           set +e
           node node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} --config src-tauri/tauri.node.conf.json > tauri-build.log 2>&1
@@ -343,6 +356,15 @@ jobs:
           if [ "$size" -lt 25000000 ]; then
             echo "::error title=bundle::DMG is only $size bytes — the bundled Node runtime is probably missing."
             exit 1
+          fi
+          # The microphone entitlement must survive into the shipped app:
+          # an unsigned build drops Entitlements.plist entirely, and the
+          # webview's mic stream then opens silent. Warn only, so a
+          # signing change can never break the release.
+          if codesign -d --entitlements - "$app" 2>/dev/null | grep -q "com.apple.security.device.audio-input"; then
+            echo "Microphone entitlement present in the app bundle."
+          else
+            echo "::warning::No microphone entitlement in the app bundle — mic capture in the webview may be silent."
           fi
 
       - name: Upload Artifacts

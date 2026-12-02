@@ -190,6 +190,11 @@ function sherpaEnv(binary) {
   return {};
 }
 
+/** The model files a voice model's engine arguments point at. */
+export function modelFiles(args, modelsDir) {
+  return args.map((a) => a.split("=").slice(1).join("=")).filter((f) => f.startsWith(modelsDir));
+}
+
 /** Transcribe a 16 kHz mono WAV with a downloaded model. No network. */
 export async function transcribeLocal(id, wav) {
   const binary = sherpaBinary();
@@ -198,6 +203,13 @@ export async function transcribeLocal(id, wav) {
   }
   const args = modelArgs(id, path.join(appDir(), "models"));
   if (!args) throw AppError.invalidInput(`${id} is not a voice model.`);
+  // The engine alone is not enough: without the model files it exits with
+  // a cryptic error and no text. Say which download is missing instead.
+  for (const file of modelFiles(args, path.join(appDir(), "models"))) {
+    if (!fs.existsSync(file)) {
+      throw new AppError("VOICE_MODEL_MISSING", `The voice model ${id} is not downloaded yet. Get it in Settings → Voice.`);
+    }
+  }
   const file = tempWav();
   fs.writeFileSync(file, wav);
   const threads = Math.max(1, Math.min(4, os.availableParallelism?.() ?? 2));
