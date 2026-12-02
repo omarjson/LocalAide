@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-label="LocalAide banner">
+  <title>LocalAide — a private, local-first desktop AI assistant</title>
+  <rect width="1200" height="400" fill="#16161a"/>
+  <!-- LA monogram, same paths as public/logo.svg. Orange #FA7C25. -->
+  <g transform="translate(60, 60) scale(0.28)">
+    <path fill="#FA7C25" d="M 238 215 L 286 215 L 286 652 Q 286 694 328 694 L 572 694 Q 614 694 614 736 L 614 745 Q 614 787 572 787 L 238 787 Q 196 787 196 745 L 196 257 Q 196 215 238 215 Z"/>
+    <path fill="none" stroke="#FA7C25" stroke-width="95" stroke-linejoin="round" stroke-linecap="round" d="M 412 591 L 555 250 L 755 752"/>
+    <path fill="#FA7C25" d="M 383 552 L 720 552 L 720 639 L 340 639 Z"/>
+  </g>
+  <text x="400" y="185" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="84" font-weight="700" fill="#f5f5f4">LocalAide</text>
+  <text x="402" y="245" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="30" fill="#a1a1aa">A private, local-first desktop AI assistant</text>
+  <text x="402" y="290" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="22" fill="#71717a">Runs on your computer. Nothing you type leaves it.</text>
+</svg>

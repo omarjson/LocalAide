@@ -59,11 +59,14 @@ test("the More menu also lists skills, bots, source control and decisions", () =
   assert.match(app, /aria-label="More screens"/);
 });
 
-test("macOS keeps the native title bar and the renderer draws no second bar", () => {
-  const main = read("electron/main.mjs");
-  assert.match(main, /process\.platform === "darwin" \? \{\} : \{ frame: false/);
-  assert.ok(!main.includes("hiddenInset"));
-  assert.equal((main.match(/\.\.\.chromeOptions\(\)/g) ?? []).length, 2);
+test("the shell gives windows a native frame and the renderer draws no second bar", () => {
+  // Tauri (was: electron/main.mjs, deleted with the Electron shell).
+  // The Rust shell builds the main window with native decorations and
+  // pop-outs with decorations on macOS only; the renderer draws its own
+  // chrome header everywhere except macOS, so there is never a second bar.
+  const native = read("src-tauri/src/native.rs");
+  assert.match(native, /\.decorations\(true\)/);
+  assert.match(native, /\.decorations\(cfg!\(target_os = "macos"\)\)/);
   const bar = read("src/components/TitleBar.svelte");
   assert.match(bar, /\{#if !isMac\}\s*<header/);
 });

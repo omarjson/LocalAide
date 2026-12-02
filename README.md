@@ -1,5 +1,7 @@
 # LocalAide
 
+![LocalAide — a private, local-first desktop AI assistant](docs/assets/banner.svg)
+
 <div align="center">
 
 **A private, local-first desktop AI assistant**
@@ -9,7 +11,7 @@
 [![CI & Release Pipeline](https://github.com/omarjson/LocalAide/actions/workflows/ci.yml/badge.svg)](https://github.com/omarjson/LocalAide/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-v0.2.6-blue.svg)](https://github.com/omarjson/LocalAide/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Electron: 45](https://img.shields.io/badge/Electron-45-47848F.svg)](https://www.electronjs.org/)
+[![Tauri: 2](https://img.shields.io/badge/Tauri-2-FFC131.svg)](https://tauri.app/)
 [![Node: 24](https://img.shields.io/badge/Node-24-339933.svg)](https://nodejs.org/)
 [![Svelte: 5](https://img.shields.io/badge/Svelte-5%20(Runes)-FF3E00.svg)](https://svelte.dev/)
 [![SQLite: WAL](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57.svg)](https://www.sqlite.org/)
@@ -21,11 +23,36 @@
 
 ---
 
-**Status:** `main` is the branch of record. CI checks every branch: svelte-check, the TypeScript typecheck, the unit tests, the production build, the smoke test, the catalog pins and the version numbers. Platform builds (macOS Apple Silicon and Intel, Windows, Linux) run for tags and `[build-all]` commits. The production-readiness work and what is still open are tracked in [docs/evidence/audit-2026-11-14.md](docs/evidence/audit-2026-11-14.md). The installers have not been run on real machines yet.
+**Status:** `main` is the branch of record (0.2.5, Electron). `tauri-migration` carries 0.2.6 — a Tauri Rust shell with the same Node sidecar — and is where active work lands until it merges. CI checks every branch: svelte-check, the TypeScript typecheck, the Rust checks (fmt, clippy, tests), the unit tests, the production build, the smoke test, the catalog pins and the version numbers. Platform builds (macOS Apple Silicon and Intel, Windows, Linux) run for tags and `[build-all]` commits. The production-readiness work and what is still open are tracked in [docs/evidence/audit-2026-11-14.md](docs/evidence/audit-2026-11-14.md). The 0.2.6 installers are verified: the Intel Mac DMG opens and runs on a real Intel Mac, and the Linux AppImage runs end to end on a Linux VM (catalog → model download → engine → first chat with a real reply, Dec 1–2, 2026).
+
+## Screenshots
+
+Chat, running a local model entirely on this computer (Linux, Dec 2026):
+
+![Chat — running LFM2.5 350M on this computer](docs/screenshots/chat.png)
+
+The model catalog — 48 models with sizes, RAM fit and one-click download (Linux, Dec 2026; the "Too large" badges are the RAM-fit check on a 7.7 GB test VM):
+
+![Model catalog — 48 models, RAM fit and download](docs/screenshots/models.png)
+
+## How it is built
+
+| Layer | What it is |
+|---|---|
+| Shell | [Tauri 2](https://tauri.app/) (Rust) — window, menus, lifecycle, generated proxy commands |
+| Backend | Plain Node 24 ESM under `electron/` — 45 services, no build step, no bundler, no native modules. It runs as a sidecar process the Rust shell supervises (health checks, auto-restart, log at `~/.aiassistant/logs/sidecar.log`) |
+| Frontend | [Svelte 5](https://svelte.dev/) (runes) + Vite, TypeScript throughout |
+| Local inference | [llama.cpp](https://github.com/ggerganov/llama.cpp) `llama-server`, downloaded for the user's processor on first use (pinned by SHA-256), talking to the sidecar over `127.0.0.1` |
+| Data | [SQLite](https://www.sqlite.org/) in WAL mode (FTS5 search, audit log), JSON thread files, Markdown memory notes — all under `~/.aiassistant/` |
+| Models | A curated 48-model GGUF catalog with an integrity digest; refreshable from this repository without updating the app ([ADR-0008](docs/adr/0008-catalog-refresh.md)) |
+
+The 0.2.5 Electron shell is still on `main` as the fallback; the Tauri migration keeps every data-layer contract (config field names, flat `models/` files, `{index, message}` channel frames) so a user's data survives the switch.
 
 ## Table of Contents
 
 - [What is LocalAide?](#what-is-localaide)
+- [Screenshots](#screenshots)
+- [How it is built](#how-it-is-built)
 - [Key Features](#key-features)
 - [Hardware Requirements & Models](#hardware-requirements--recommended-models)
 - [Getting Started](#getting-started)
@@ -38,7 +65,7 @@
 
 ## What is LocalAide?
 
-LocalAide is an open-source, local-first desktop AI assistant built on Electron, Svelte 5, and SQLite. It runs quantized open-weights models (GGUF) through a `llama-server` sidecar process from llama.cpp, talking to it over `127.0.0.1` — the backend is plain Node ESM under `electron/`, with no build step, no bundler and no native modules.
+LocalAide is an open-source, local-first desktop AI assistant built on Tauri 2, Svelte 5, and SQLite. It runs quantized open-weights models (GGUF) through a `llama-server` sidecar process from llama.cpp, talking to it over `127.0.0.1` — the backend is plain Node ESM under `electron/`, with no build step, no bundler and no native modules, supervised by a small Rust shell.
 
 With cloud mode off — the default — it runs fully offline and collects no telemetry. Documents, conversations, and memory notes stay under `~/.aiassistant/` on your machine. If you add an online provider in Settings and switch cloud mode on, chat requests go only to that provider over HTTPS with your own API key, and the chat header shows a cloud badge the whole time.
 
@@ -57,7 +84,7 @@ Search is BM25 keyword search over SQLite FTS5 by default; with the local embedd
 - **Memory notes with citations**: Markdown notes in `~/.aiassistant/memory/` are indexed into SQLite; chat recalls notes above a relevance score of 0.010 and renders clickable citation pills with the snippet, path, and score.
 - **Capability-rooted workspace jail**: file tools are confined to `~/.aiassistant/workspace/`. Paths are checked lexically and canonically; traversal escapes, outside symlinks, and symlink loops are rejected with `SANDBOX_DENIED`.
 - **Explicit tool consent**: reads, listings, and searches run without prompts; file writes require an approval modal ("Allow Once", "Allow for Session", "Deny"). Every tool call lands in a SQLite audit log you can view and clear in Settings.
-- **Verified model downloads**: a 41-model curated catalog with an integrity digest over ids, sizes, and hashes, plus a community browser that can download any public GGUF from the Hugging Face hub ([ADR-0010](docs/adr/0010-community-models.md)); resumable HTTP downloads to `.part` files (vision projector files and split-GGUF shards download with their model); SHA-256 verified in streaming 64 KB buffers before the file is renamed into place.
+- **Verified model downloads**: a 48-model curated catalog with an integrity digest over ids, sizes, and hashes, plus a community browser that can download any public GGUF from the Hugging Face hub ([ADR-0010](docs/adr/0010-community-models.md)); resumable HTTP downloads to `.part` files (vision projector files and split-GGUF shards download with their model); SHA-256 verified in streaming 64 KB buffers before the file is renamed into place.
 - **Catalog refresh, fail-closed**: the Models screen can fetch the newest catalog from this repository over HTTPS ([ADR-0008](docs/adr/0008-catalog-refresh.md)). Refreshes are explicit, validated structurally, checked against the integrity digest, and blocked from rolling back to an older version; Reset restores the list compiled into the app. A CI job verifies every catalog pin against the Hugging Face API.
 - **Encrypted backups**: one `.labak` archive of your config, memory notes, and conversations under AES-256-GCM with an argon2id passphrase that is never stored ([ADR-0009](docs/adr/0009-encrypted-backups.md)). The archive is a plain portable file — upload it wherever you like (a OneDrive or Drive sync folder gives free off-machine redundancy with no cloud login in the app), and the built-in restore verifies your passphrase before touching any file and never clobbers a newer config. Provider API keys are excluded by default.
 - **Local diagnostics**: Settings → About shows process uptime, resident memory, backend-call timings and log sizes, with a **Copy diagnostics** button that assembles a redacted, review-first report from the health snapshot, the two log tails and the last 200 backend calls. Nothing is uploaded.
@@ -67,7 +94,7 @@ Search is BM25 keyword search over SQLite FTS5 by default; with the local embedd
 
 ## Hardware Requirements & Recommended Models
 
-LocalAide runs GGUF models with llama.cpp v1.0.0. The built-in catalog lists 41 models across late-2026 families — Spark-X2.6 (October 2026 on-device agents), GLM-5.3 Flash, Mistral Small 4, Qwen 3.5/3.6/3.8, Gemma 4, Granite 4.x, LFM 2.5/3, plus embedding (EmbeddingGemma, Nomic Embed v2 MoE, Qwen3-Embedding) and reranking models. Each entry was checked against Hugging Face; file sizes and SHA-256 values come from the hub's metadata, and each license is shown in the Model Manager. The catalog can also be refreshed from this repository without updating the app — see the Models screen and [ADR-0008](docs/adr/0008-catalog-refresh.md).
+LocalAide runs GGUF models with llama.cpp v1.0.0. The built-in catalog lists 48 models across late-2026 families — Spark-X2.6 (October 2026 on-device agents), GLM-5.3 Flash, Mistral Small 4, Qwen 3.5/3.6/3.8, Gemma 4, Granite 4.x, LFM 2.5/3, plus embedding (EmbeddingGemma, Nomic Embed v2 MoE, Qwen3-Embedding) and reranking models. Each entry was checked against Hugging Face; file sizes and SHA-256 values come from the hub's metadata, and each license is shown in the Model Manager. The catalog can also be refreshed from this repository without updating the app — see the Models screen and [ADR-0008](docs/adr/0008-catalog-refresh.md).
 
 | Preset | RAM needed | Models |
 |---|---|---|
@@ -103,7 +130,7 @@ The first time a model loads, LocalAide downloads the llama.cpp engine built for
 - **Windows**: SmartScreen says "Windows protected your PC". Choose **More info**, then **Run anyway**.
 - **macOS**: Gatekeeper says the app cannot be checked. Open **System Settings → Privacy & Security**, then choose **Open Anyway** for LocalAide.
 
-**Updates.** Open **Settings → About → Check for updates**. When a newer release exists, LocalAide shows what changed and links to its download page. Nothing is checked unless you press the button; in-app auto-update (electron-updater) is a planned port.
+**Updates.** Open **Settings → About → Check for updates**. When a newer release exists, LocalAide shows what changed and links to its download page. Nothing is checked unless you press the button; in-app auto-update is a planned port.
 
 **Legal.** The [Privacy Policy](PRIVACY.md) and [Terms of Use](TERMS.md) ship inside the app (Settings → About → Legal).
 
@@ -111,26 +138,24 @@ How releases are built, and what signing needs, is in [docs/release.md](docs/rel
 
 ### Option B: build from source
 
-1. **Prerequisites**: Node.js 24+ (`nvm use 24`). No Rust and no C compiler — the backend is plain Node ESM under `electron/`.
+1. **Prerequisites**: Node.js 24+, [pnpm](https://pnpm.io/) and a Rust toolchain (`cargo`). The Rust shell needs cargo; the Node sidecar needs no C compiler.
 2. **Clone and install**:
    ```bash
    git clone https://github.com/omarjson/LocalAide.git
    cd LocalAide
-   npm ci
+   pnpm install
    ```
 3. **Run the local checks** (the same gates CI runs):
    ```bash
-   make all   # svelte-check, typecheck, unit tests, build + smoke test
+   make all   # svelte-check, Rust fmt/clippy/tests, unit tests, build + smoke test
    ```
 4. **Run in development**:
    ```bash
-   npm run dev          # the Vite dev server, with the browser preview at /preview.html
-   npm run dev:electron # the real window against the dev server
-   npm start            # the packaged renderer from dist/
+   pnpm dev             # the Vite dev server, with the browser preview at /preview.html
    ```
 5. **Build a package**: the app chats through a local `llama-server`, which it downloads for the user's processor on first use. Build and package:
    ```bash
-   make dist   # vite build + electron-builder → release/
+   make release   # vite build + Tauri CLI → src-tauri/target/release/bundle/
    ```
    The full steps are in [docs/release.md](docs/release.md).
 ## Keyboard Navigation
@@ -149,12 +174,12 @@ How releases are built, and what signing needs, is in [docs/release.md](docs/rel
 
 ## Verification & Quality Gates
 
-CI runs on every push: `svelte-check`, the TypeScript typecheck, the unit test suite, the production build and the smoke test, plus the catalog pin gate and the version gate. A weekly job audits the npm runtime packages for known vulnerabilities, and Dependabot proposes updates. Release builds package with electron-builder for macOS (Apple Silicon and Intel), Windows (x64 and ARM64) and Linux, and go to a draft release with checksums and a software bill of materials.
+CI runs on every push: `svelte-check`, the TypeScript typecheck, the Rust checks (`cargo fmt`, `clippy -D warnings`, `cargo test`), the unit test suite, the production build and the smoke test, plus the catalog pin gate and the version gate. A weekly job audits the npm runtime packages for known vulnerabilities, and Dependabot proposes updates. Release builds package with the Tauri CLI for macOS (Apple Silicon and Intel), Windows (x64 and ARM64) and Linux, and go to a draft release with checksums and a software bill of materials.
 
 Design and honesty are tracked against the rubric in [docs/evidence/scorecard.md](docs/evidence/scorecard.md). Known open items, kept visible on purpose:
 
 - Border contrast is fixed at the token level (a dedicated `edge` ramp clears 3:1 in both themes), but nothing has been re-measured on a real screen yet ([docs/evidence/a11y.md](docs/evidence/a11y.md)).
-- The installers (`.dmg`/`-setup.exe`/`.deb`/`.AppImage`) have not been run on real machines yet (demo-run open item). They are not code-signed yet ([docs/release.md](docs/release.md)).
+- The 0.2.6 installers are verified on real machines (Intel Mac, Linux VM, Dec 2026), but they are not code-signed yet ([docs/release.md](docs/release.md)).
 - The design pass has not been checked on screen ([DESIGN.md](DESIGN.md)) — including the new light theme.
 - Catalog signing with Ed25519 is future work; today's catalog check is an integrity digest, and refreshed catalogs are validated structurally with anti-rollback ([ADR-0005](docs/adr/0005-updates.md), [ADR-0008](docs/adr/0008-catalog-refresh.md)).
 
@@ -163,7 +188,7 @@ Design and honesty are tracked against the rubric in [docs/evidence/scorecard.md
 LocalAide keeps a strict scope. What is in and out, with reasons, lives in [docs/scope.md](docs/scope.md). In brief:
 
 - **Shipped in 0.1.0**: local GGUF chat via the sidecar, image input with vision models, the model catalog and manager (plus the HF community browser, also in the first-run wizard), the SQLite WAL document library with keyword/semantic/hybrid search and the reranker second stage, Markdown memory notes with RAG citations, local skills, encrypted backups, safe file tools in the workspace jail, opt-in online providers with 9Router-derived presets, and keyless-first web search with page reading ([ADR-0011](docs/adr/0011-web-search.md)).
-- **Deferred**: speech (STT/TTS) — it needs a second runtime (`.kiro/specs/engine-upgrade/tasks.md`); vision runtime verification — image input is wired but has not been exercised against a real vision model end to end.
+- **Deferred**: vision runtime verification — image input is wired but has not been exercised against a real vision model end to end. Voice input shipped in 0.2.6 (tap-to-talk / hold-to-talk, mic beside Send); the macOS mic-permission path is unconfirmed.
 - **Non-goals**: telemetry of any kind, silent cloud failover, and in-app component hot-swapping (updates ship as whole signed packages, ADR-0005).
 
 ## Architecture Decision Records (ADRs)
