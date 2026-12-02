@@ -54,7 +54,7 @@ Tauri uses the operating system's webview (WKWebView on macOS, WebView2 on Windo
 
 ## Signing (needs certificates)
 
-Builds are currently unsigned: Windows SmartScreen and macOS Gatekeeper warn about them, and CI only warns when the signing secrets are absent. Wiring Tauri signing (Apple Developer ID certificate for macOS, a code-signing certificate or signing command for Windows) is a follow-up; the secrets below are the ones that work would use (Settings → Secrets and variables → Actions).
+Builds carry no Developer ID signature: Windows SmartScreen and macOS Gatekeeper warn about them, and CI only warns when the signing secrets are absent. macOS builds are ad-hoc signed instead, which embeds the entitlements from `src-tauri/Entitlements.plist` (microphone access for the webview) without changing the Gatekeeper warning. Wiring real Tauri signing (Apple Developer ID certificate for macOS, a code-signing certificate or signing command for Windows) is a follow-up; the secrets below are the ones that work would use (Settings → Secrets and variables → Actions).
 
 ### macOS
 

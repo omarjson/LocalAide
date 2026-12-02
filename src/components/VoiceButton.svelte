@@ -5,7 +5,7 @@
   import { fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { api, errorMessage } from "../lib/api/client";
-  import { Recorder, bytesToBase64, micErrorMessage } from "../lib/audio";
+  import { Recorder, bytesToBase64, micErrorMessage, wavPeak, SILENCE_PEAK } from "../lib/audio";
   import { showToast } from "../lib/toast.svelte";
   import { dur, motion } from "../lib/motion";
   import { deliveryOf, voice } from "../lib/voice.svelte";
@@ -35,6 +35,10 @@
   let session: string | null = null;
   let liveDone: ((text: string) => void) | null = null;
   let liveText = "";
+  // A live session that already failed (bad key, refused connection) has
+  // shown its real error; the empty transcript at the end must not replace
+  // it with "No speech was heard".
+  let liveFailed = false;
   let tick: ReturnType<typeof setInterval> | null = null;
   let errorTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -77,19 +81,30 @@
     error = null;
     interim = "";
     liveText = "";
+    liveFailed = false;
     phase = "starting";
     try {
       recorder = new Recorder();
       if (delivery === "live") {
-        session = await api.voiceLiveStart((e) => {
-          if (e.type === "interim" || e.type === "final") interim = e.text;
-          if (e.type === "final") liveText = e.text;
-          if (e.type === "done") liveDone?.(e.text || liveText);
-          if (e.type === "error") {
-            liveDone?.("");
-            fail(e.message);
-          }
-        });
+        try {
+          session = await api.voiceLiveStart((e) => {
+            if (e.type === "interim" || e.type === "final") interim = e.text;
+            if (e.type === "final") liveText = e.text;
+            if (e.type === "done") liveDone?.(e.text || liveText);
+            if (e.type === "error") {
+              liveFailed = true;
+              liveDone?.("");
+              fail(e.message);
+            }
+          });
+        } catch (e: unknown) {
+          // A missing key, Local only, or a live model that cannot start
+          // is a settings problem, not a microphone problem — say so
+          // instead of blaming the mic for it.
+          recorder = null;
+          fail(`Live voice is not available: ${errorMessage(e)}`);
+          return;
+        }
         const s = session;
         await recorder.start(pushLevel, (pcm) => void api.voiceLivePush(s, bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength))).catch(() => {}));
       } else {
@@ -162,6 +177,13 @@
           fail("That was too short. Hold the button while you speak.");
           return;
         }
+        // Silence is not "no speech": the microphone stream opened but
+        // carried nothing — on a Mac that is the mic permission, not the
+        // speaker. Sending silence to the engine just comes back empty.
+        if (wavPeak(rec.wav) <= SILENCE_PEAK) {
+          fail("The microphone did not pick up any sound. On a Mac, check System Settings → Privacy & Security → Microphone, and that the right input is selected in sound settings.");
+          return;
+        }
         let t;
         try {
           t = await api.transcribe(bytesToBase64(rec.wav));
@@ -173,7 +195,7 @@
         online = t.online;
       }
       if (!text) {
-        fail("No speech was heard. Try again a little closer to the microphone.");
+        if (!liveFailed) fail("No speech was heard. Try again a little closer to the microphone.");
         return;
       }
       if (voice.settings?.cleanup) {

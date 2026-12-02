@@ -64,6 +64,24 @@ export function level(block: Float32Array): number {
   return Math.min(1, Math.sqrt(sum / Math.max(1, block.length)) * 4);
 }
 
+/** Peak loudness of a finished WAV recording (the 16 kHz mono format
+ *  encodeWav writes), 0 to 1. 0 when the recording has no audio at all. */
+export function wavPeak(wav: Uint8Array): number {
+  if (wav.length <= 46) return 0;
+  const view = new DataView(wav.buffer, wav.byteOffset + 44, wav.length - 44);
+  let peak = 0;
+  for (let i = 0; i + 1 < view.byteLength; i += 2) {
+    const a = Math.abs(view.getInt16(i, true));
+    if (a > peak) peak = a;
+  }
+  return peak / 32768;
+}
+
+/** Below this peak the microphone picked up nothing at all — digital
+ *  silence, not quiet speech. A muted mic stream (macOS mic permission
+ *  missing in the webview) records exactly this. */
+export const SILENCE_PEAK = 0.001;
+
 export const MIC_OPEN_TIMEOUT_MS = 20_000;
 
 /** Reject with `error` if `promise` has not settled in `ms`. */

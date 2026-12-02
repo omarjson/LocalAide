@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bytesToBase64, concat, downsample, encodeWav, level, toInt16 } from "../../src/lib/audio.ts";
+import { bytesToBase64, concat, downsample, encodeWav, level, SILENCE_PEAK, toInt16, wavPeak } from "../../src/lib/audio.ts";
 
 test("48 kHz audio becomes 16 kHz with the same shape", () => {
   const input = new Float32Array(48_000).map((_, i) => Math.sin((2 * Math.PI * 440 * i) / 48_000));
@@ -36,6 +36,21 @@ test("levels and joining", () => {
   assert.equal(level(new Float32Array(100)), 0);
   assert.ok(level(new Float32Array(100).fill(0.5)) > 0.9);
   assert.deepEqual([...concat([new Int16Array([1, 2]), new Int16Array([3])])], [1, 2, 3]);
+});
+
+test("wavPeak hears speech and silence", () => {
+  // One second of digital silence: the peak is exactly 0.
+  assert.equal(wavPeak(encodeWav(new Int16Array(16_000))), 0);
+  // One loud sample in an otherwise silent second: the peak is that sample.
+  const loud = new Int16Array(16_000);
+  loud[8000] = 16_384;
+  assert.equal(wavPeak(encodeWav(loud)), 0.5);
+  // Speech-like levels are far above the silence threshold.
+  const speech = new Int16Array(16_000).map((_, i) => Math.round(Math.sin((2 * Math.PI * 220 * i) / 16_000) * 8000));
+  assert.ok(wavPeak(encodeWav(speech)) > 0.2);
+  // A malformed recording has no audio, not an error.
+  assert.equal(wavPeak(new Uint8Array(10)), 0);
+  assert.ok(0.2 > SILENCE_PEAK && SILENCE_PEAK > 0);
 });
 
 import { micErrorMessage, withTimeout } from "../../src/lib/audio.ts";
