@@ -20,6 +20,7 @@
   import { openLegal } from "../lib/legal.svelte";
   import { formatBytes, formatGb } from "../lib/format";
   import { fitBadge, recommendedModel, type ModelFit } from "../lib/hardware";
+  import { downloadRowStatus } from "../lib/modelDownload";
   import { greetingAt } from "../lib/greeting";
 
   type Model = {
@@ -251,14 +252,7 @@
     models = models.map((model) => model.id === id
       ? {
           ...model,
-          status:
-            event.status === "paused"
-              ? "paused"
-              : event.status === "complete"
-                ? "installed"
-                : model.status === "pausing"
-                  ? "pausing"
-                  : "installing",
+          status: downloadRowStatus(event.status, model.status),
           progress: Math.round(event.percent),
           downloadedBytes: event.downloaded_bytes || model.downloadedBytes,
           totalBytes: event.total_bytes || model.totalBytes,
