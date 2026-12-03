@@ -36,6 +36,16 @@ export function ensureThread(id, { title = "Chat" } = {}) {
   const existing = readThread(id);
   if (existing) return existing;
   if (!validThreadId(id)) return null;
+  // A file that exists but cannot be read is kept aside, not overwritten
+  // with an empty chat: it may still be recoverable by hand.
+  const file = fileFor(id);
+  if (fs.existsSync(file)) {
+    try {
+      fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+    } catch {
+      return null;
+    }
+  }
   const now = nowSecs();
   const thread = {
     id,

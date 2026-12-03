@@ -60,7 +60,7 @@ const rowToNote = (row) => ({
 
 /** Reads a note file's title and tags from its `# Title` / tags comment. */
 function parseNoteFile(raw) {
-  const lines = raw.split("\n");
+  const lines = raw.split(/\r?\n/);
   const title = (lines[0] ?? "").startsWith("# ") ? lines[0].slice(2).trim() : "";
   const tagLine = lines.find((l) => l.startsWith("<!-- tags: ") && l.endsWith(" -->"));
   const tags = tagLine

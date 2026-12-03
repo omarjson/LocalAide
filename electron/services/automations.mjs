@@ -6,7 +6,11 @@ import crypto from "node:crypto";
 import { AppError } from "../core/errors.mjs";
 import { get, all, run } from "../core/db.mjs";
 import { emitEvent } from "../core/channels.mjs";
-import { quickAnswer } from "./chat.mjs";
+import { quickAnswer, resolveTarget } from "./chat.mjs";
+import { log } from "../core/log.mjs";
+
+/** Automations running right now, so a schedule and Run now never overlap. */
+const runningNow = new Set();
 
 const rowToAutomation = (row) => ({
   id: row.id,
@@ -135,6 +139,16 @@ export function recordAutomationRun(id, ok, answer, ms) {
 export async function automationsRunNow(id) {
   const row = get(`SELECT * FROM automations WHERE id = ?`, String(id));
   if (!row) throw AppError.invalidInput("That automation was deleted.");
+  if (runningNow.has(row.id)) throw AppError.invalidInput("That automation is already running.");
+  runningNow.add(row.id);
+  try {
+    return await runOnce(row);
+  } finally {
+    runningNow.delete(row.id);
+  }
+}
+
+async function runOnce(row) {
   const started = Date.now();
   let ok = true;
   let answer = "";
@@ -155,4 +169,95 @@ export async function automationsRunNow(id) {
   run(`UPDATE automations SET last_run_at = ? WHERE id = ?`, Math.floor(started / 1000), row.id);
   emitEvent("automations-changed", null);
   return ok;
+}
+
+// ---- The schedule ---------------------------------------------------------
+
+/**
+ * When an automation is next due, in epoch seconds, from its last run (or
+ * its creation, so a new daily automation waits for its first slot instead
+ * of running at once). Webhook automations never run on a schedule.
+ */
+export function nextDueAt(a, nowMs = Date.now()) {
+  const base = (a.last_run_at ?? a.created_at ?? 0) * 1000;
+  if (a.kind === "every") {
+    const minutes = Number(a.interval_minutes);
+    if (!Number.isFinite(minutes) || minutes < 1) return null;
+    return Math.floor((base + minutes * 60_000) / 1000);
+  }
+  if (a.kind === "hourly" || a.kind === "daily") {
+    // The first slot after the base time.
+    const slot = new Date(base);
+    slot.setSeconds(0, 0);
+    if (a.kind === "hourly") {
+      slot.setMinutes(Number(a.minute) || 0);
+      if (slot.getTime() <= base) slot.setHours(slot.getHours() + 1);
+    } else {
+      slot.setHours(Number(a.hour) || 0, Number(a.minute) || 0, 0, 0);
+      if (slot.getTime() <= base) slot.setDate(slot.getDate() + 1);
+    }
+    return Math.floor(slot.getTime() / 1000);
+  }
+  return null;
+}
+
+/** The automations due now: enabled, scheduled, and past their next slot. */
+export function dueAutomations(list, nowMs = Date.now()) {
+  return list.filter((a) => {
+    if (!a.enabled || a.kind === "webhook") return false;
+    const due = nextDueAt(a, nowMs);
+    return due !== null && due * 1000 <= nowMs;
+  });
+}
+
+let schedulerTimer = null;
+
+/** One pass: runs every due automation, one at a time. */
+export async function automationsTick(nowMs = Date.now()) {
+  let list;
+  try {
+    list = state().automations;
+  } catch (e) {
+    log("warn", "automations: could not read the schedule", String(e?.message ?? e));
+    return 0;
+  }
+  const due = dueAutomations(list, nowMs).filter((a) => !runningNow.has(a.id));
+  if (due.length === 0) return 0;
+  // No model loaded: wait for one instead of filling the history with failures.
+  try {
+    resolveTarget({});
+  } catch {
+    return 0;
+  }
+  let ran = 0;
+  for (const a of due) {
+    try {
+      await automationsRunNow(a.id);
+      ran += 1;
+    } catch (e) {
+      log("warn", "automation run failed", `${a.name}: ${e?.message ?? e}`);
+    }
+  }
+  return ran;
+}
+
+/** Starts checking the schedule every 30 seconds while the app runs. */
+export function startAutomationScheduler(intervalMs = 30_000) {
+  if (schedulerTimer) return;
+  let busy = false;
+  schedulerTimer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    automationsTick()
+      .catch(() => 0)
+      .finally(() => {
+        busy = false;
+      });
+  }, intervalMs);
+  schedulerTimer.unref?.();
+}
+
+export function stopAutomationScheduler() {
+  if (schedulerTimer) clearInterval(schedulerTimer);
+  schedulerTimer = null;
 }

@@ -952,6 +952,9 @@ const commands = {
   library_folder_remove: guard(async (args) => library.libraryFolderRemove(args.path)),
   library_index_start: guard(async (args) => {
     const folder = String(args.folder ?? "").trim();
+    // The walk yields to the event loop now, so a second scan could start
+    // while one runs; one at a time keeps Cancel pointed at the right one.
+    if (indexJob) throw AppError.invalidInput("A folder is already being indexed. Wait for it, or cancel it first.");
     if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
       throw AppError.invalidInput(`There is no folder at ${folder}.`);
     }
@@ -967,7 +970,7 @@ const commands = {
     let seen = 0;
     let skippedCount = 0;
     try {
-      const report = indexer.indexFolder(folder, {
+      const report = await indexer.indexFolder(folder, {
         cancel: controller.signal,
         onEvent: (event) => {
           if (event.kind === "skipped") skippedCount += 1;
@@ -1010,7 +1013,7 @@ const commands = {
   list_index: guard(async (args) => library.listIndex(args)),
   index_folder: guard(async (args) => {
     const folder = String(args.folder ?? "").trim();
-    const report = indexer.indexFolder(folder);
+    const report = await indexer.indexFolder(folder);
     indexer.saveFolderScan(folder, report.indexed, report.skipped, report.limited);
     return {
       indexed: report.indexed,

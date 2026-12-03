@@ -164,6 +164,15 @@ export function saveDocument(document, chunks) {
   });
 }
 
+/** Drops a document that no longer exists from search. */
+export function removeDocument(docPath) {
+  return tx(() => {
+    run(`DELETE FROM index_fts WHERE path = ?`, docPath);
+    run(`DELETE FROM index_chunks WHERE doc_path = ?`, docPath);
+    run(`DELETE FROM index_docs WHERE path = ?`, docPath);
+  });
+}
+
 /** Indexes one file, replacing whatever it had before. */
 export function indexFile(file) {
   const { document, chunks } = ingestFile(file);
@@ -219,7 +228,7 @@ export function clearEmbeddings() {
  * Walks a folder to the same limits as the Rust build (20,000 files,
  * 32 levels), indexing what it can read and reporting every skip.
  */
-export function indexFolder(folder, { cancel, onEvent } = {}) {
+export async function indexFolder(folder, { cancel, onEvent } = {}) {
   const started = Date.now();
   const root = path.resolve(folder);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
@@ -233,6 +242,9 @@ export function indexFolder(folder, { cancel, onEvent } = {}) {
   const reasons = new Map();
   const skippedFiles = [];
 
+  // Every supported file the walk saw, so documents deleted since the
+  // last scan can leave the index afterwards.
+  const visited = new Set();
   const skip = (file, reason) => {
     skipped += 1;
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
@@ -240,7 +252,7 @@ export function indexFolder(folder, { cancel, onEvent } = {}) {
     onEvent?.({ kind: "skipped", file, reason });
   };
 
-  const walk = (dir, depth) => {
+  const walk = async (dir, depth) => {
     if (cancel?.aborted) return;
     if (depth > MAX_FOLDER_DEPTH) {
       limited = true;
@@ -269,12 +281,15 @@ export function indexFolder(folder, { cancel, onEvent } = {}) {
         continue;
       }
       if (entry.isDirectory()) {
-        walk(full, depth + 1);
+        await walk(full, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
       seen += 1;
+      // Let the app breathe (and a Cancel arrive) during a long walk.
+      if (seen % 25 === 0) await new Promise((resolve) => setImmediate(resolve));
       if (!isSupportedExtension(full)) continue;
+      visited.add(full);
       onEvent?.({ kind: "reading", file: full });
       try {
         const stat = fs.statSync(full);
@@ -314,8 +329,23 @@ export function indexFolder(folder, { cancel, onEvent } = {}) {
     }
   };
 
-  walk(root, 0);
+  await walk(root, 0);
+  let removed = 0;
+  if (!cancel?.aborted && !limited) {
+    try {
+      const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+      for (const row of all(`SELECT path FROM index_docs WHERE substr(path, 1, ?) = ?`, prefix.length, prefix)) {
+        if (!visited.has(row.path) && !fs.existsSync(row.path)) {
+          removeDocument(row.path);
+          removed += 1;
+        }
+      }
+    } catch {
+      /* pruning is best effort; the scan itself succeeded */
+    }
+  }
   return {
+    removed,
     indexed,
     skipped,
     limited,
@@ -349,25 +379,35 @@ export function startWatch(folder) {
   const root = path.resolve(String(folder).trim());
   if (!fs.existsSync(root)) throw AppError.invalidInput(`There is no folder at ${root}.`);
   stopWatch();
-  let timer = null;
   const pending = new Set();
-  const watcher = fs.watch(root, { recursive: true }, (_event, name) => {
-    if (!name || !isSupportedExtension(name)) return;
-    pending.add(path.join(root, name));
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
+  const state = { root, watcher: null, timer: null };
+  state.watcher = fs.watch(root, { recursive: true }, (_event, name) => {
+    if (!name || !isSupportedExtension(String(name))) return;
+    // The same ignore rules as a scan: no dot-folders, node_modules, build output.
+    if (String(name).split(/[\\/]/).some((part) => part && isIgnoredName(part))) return;
+    pending.add(path.join(root, String(name)));
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      if (watchState !== state) return;
       const files = [...pending];
       pending.clear();
       for (const file of files) {
         try {
-          if (fs.existsSync(file) && fs.statSync(file).isFile()) indexFile(file);
+          if (fs.existsSync(file)) {
+            if (fs.statSync(file).isFile()) indexFile(file);
+          } else {
+            removeDocument(file);
+          }
         } catch {
           /* a half-written file just waits for the next change */
         }
       }
     }, 2000);
   });
-  watchState = { root, watcher, timer };
+  state.watcher.on?.("error", () => {
+    /* a folder that disappears just stops the watch */
+  });
+  watchState = state;
   return { folder: root, status: "watching" };
 }
 

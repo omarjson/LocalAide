@@ -307,4 +307,8 @@ server.listen(requestedPort(), "127.0.0.1", () => {
   // The ONLY line on stdout: the parent (Tauri shell) parses it for the port.
   console.log(`LOCALAIDE_SIDECAR_READY ${JSON.stringify({ port, pid: process.pid, version: VERSION })}`);
   log(`listening on 127.0.0.1:${port} (pid ${process.pid}, version ${VERSION})`);
+  // Scheduled automations run while the app is open (daily, hourly, every N minutes).
+  import("./services/automations.mjs")
+    .then((m) => m.startAutomationScheduler())
+    .catch((e) => log("automation scheduler did not start:", e?.message ?? e));
 });

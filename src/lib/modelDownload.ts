@@ -11,6 +11,8 @@ export type DownloadRowStatus = "installing" | "pausing" | "paused" | "installed
 
 export function downloadRowStatus(eventStatus: string, current: DownloadRowStatus): DownloadRowStatus {
   if (eventStatus === "paused") return "paused";
+  // Cancel removes the partial file, and a failed download is offered again.
+  if (eventStatus === "cancelled" || eventStatus === "failed") return "available";
   if (eventStatus === "complete" || eventStatus === "done") return "installed";
   if (current === "pausing") return "pausing";
   return "installing";
