@@ -68,7 +68,9 @@ export function recordUsage(rec) {
 
 /** Aggregates the log over a window and, when set, one project folder. */
 export function summary(days, folder) {
-  const want = Math.min(36500, Math.max(0, Math.round(Number(days) || 0) || 30));
+  // 0 means all time; a missing or broken value means the last 30 days.
+  const asked = Number(days);
+  const want = Number.isFinite(asked) && asked >= 0 ? Math.min(36500, Math.round(asked)) : 30;
   const nowSecs = Math.floor(Date.now() / 1000);
   const cutoff =
     want === 0 ? 0 : want === 1 ? nowSecs - (nowSecs % 86400) : nowSecs - want * 86400;

@@ -521,11 +521,15 @@ async function handle(req, res, shared, state) {
         errorRes(res, 403, "This link has used all its replies.");
         return;
       }
+      // Claimed before the body is read: two replies sent at once must not
+      // both pass the check above and both use the quota.
+      guestReplyActive = true;
       try {
         const body = await readBody(req);
         const text = cleanGuestReply(body);
         const thread = readThread(link.thread_id);
         if (!thread) {
+          guestReplyActive = false;
           errorRes(res, 404, "That conversation is not here anymore.");
           return;
         }
@@ -536,7 +540,6 @@ async function handle(req, res, shared, state) {
           .map((m) => ({ role: m.role, content: m.content }));
         appendMessage(link.thread_id, { role: "user", content: text, guest: true, ts: Date.now() });
         bumpGuestLink(link.id, { replies_used: (link.replies_used ?? 0) + 1, last_seen_at: nowSecs() });
-        guestReplyActive = true;
         // Read-only tools only (web search, read a page, recall off,
         // ask the user): files, skills, shell and subagents are off, so
         // no approval can ever fire from a guest turn, and the guest can
@@ -588,6 +591,12 @@ async function handle(req, res, shared, state) {
     touchClientSeen(client);
   } else if (!pairingMatches(shared.pairingHash, presented)) {
     stats.refused += 1;
+    // Guessing is slowed down; people with a valid link are never locked out.
+    if (tooManyFailures()) {
+      await new Promise((r) => setTimeout(r, 1000));
+      errorRes(res, 429, "Too many refused requests. Try again in a minute.");
+      return;
+    }
     noteFailure();
     errorRes(res, 401, "This server needs its one-time pairing token. Open the pairing link shown on your computer.");
     return;
@@ -628,11 +637,6 @@ async function handle(req, res, shared, state) {
     return;
   }
 
-  if (tooManyFailures()) {
-    await new Promise((r) => setTimeout(r, 1000));
-    errorRes(res, 429, "Too many refused requests. Try again in a minute.");
-    return;
-  }
   // Without a client token, the Bearer token decides the role: remote links
   // read + chat + write, viewer links read. A pairing-only request reads.
   const bearerRole = bearerToken ? shared.tokens.check(bearerToken) : null;
@@ -686,6 +690,12 @@ async function handle(req, res, shared, state) {
     if (needsScope("chat")) return;
     if (guestReplyActive) {
       errorRes(res, 409, "A guest reply is running — try again in a moment.");
+      return;
+    }
+    // One answer streams through the link at a time; a second would take
+    // over the first one's stream and leave it open forever.
+    if (shared.onFrame) {
+      errorRes(res, 409, "An answer is already running through this link. Wait for it, or stop it first.");
       return;
     }
     try {
@@ -790,6 +800,12 @@ async function handle(req, res, shared, state) {
   // pairing link is the trust the hub enrolled with; a client token with
   // the memory_sync scope is the tighter alternative.
   if (urlPath === "/api/memory-sync") {
+    // A viewer link only reads chats: it may not read or overwrite notes.
+    const syncAllowed = client ? scopeAllows(scopes, "memory_sync") : bearerRole !== "viewer";
+    if (!syncAllowed) {
+      errorRes(res, 403, "This link does not have that permission. Ask the owner for a link with the right scope.");
+      return;
+    }
     if (method === "GET") {
       jsonRes(res, { notes: syncNotesForPush() });
       return;

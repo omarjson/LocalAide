@@ -183,8 +183,32 @@ const broadcastEvent = (payload) => {
 bus.on("frame", ({ channelId, message }) => broadcastEvent({ type: "frame", channelId, message }));
 bus.on("app-event", ({ name, payload }) => broadcastEvent({ type: "event", name, payload }));
 
+/**
+ * Only the app's own shell may talk to the sidecar. The shell (and the
+ * smoke tests) call 127.0.0.1:<port> directly and send no Origin. A web
+ * page can reach a localhost port too: a cross-site POST always carries an
+ * Origin header (browser CSRF), and a DNS-rebinding page arrives with its
+ * own domain in Host. Both are refused before any command runs.
+ */
+function requestAllowed(headers, port) {
+  const host = String(headers.host ?? "").toLowerCase();
+  const okHost = host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`;
+  if (!okHost) return false;
+  const origin = headers.origin;
+  if (origin === undefined || origin === "") return true;
+  // The Tauri webview's own origins, should the shell ever forward one.
+  return /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost)$/i.test(String(origin));
+}
+
 const server = http.createServer(async (req, res) => {
   try {
+    if (!requestAllowed(req.headers, server.address()?.port)) {
+      sendJson(res, 403, {
+        ok: false,
+        error: { code: "FORBIDDEN", message: "This backend only answers LocalAide itself.", detail: null, retryable: false },
+      });
+      return;
+    }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (req.method === "GET" && url.pathname === "/health") {
       sendJson(res, 200, {

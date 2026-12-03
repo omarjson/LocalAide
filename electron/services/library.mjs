@@ -23,18 +23,22 @@ function ftsQuery(query) {
 
 const SNIPPET_CHARS = 220;
 
-/** Reads a window of the file around the first match, as the snippet. */
-function snippetFor(file, query, max = SNIPPET_CHARS) {
-  let text = "";
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return "";
+/**
+ * A window of the matched chunk around the first query word, as the
+ * snippet. The chunk is the indexed text itself, so PDFs and large files
+ * get a real snippet without reading the file again.
+ */
+export function snippetFor(text, query, max = SNIPPET_CHARS) {
+  const body = String(text ?? "");
+  const lower = body.toLowerCase();
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+  let at = lower.indexOf(String(query ?? "").toLowerCase().trim());
+  for (const word of words) {
+    if (at >= 0) break;
+    at = lower.indexOf(word);
   }
-  const at = text.toLowerCase().indexOf(String(query).toLowerCase());
-  if (at < 0) return text.slice(0, max).replace(/\s+/g, " ").trim();
-  const start = Math.max(0, at - 60);
-  return text.slice(start, start + max).replace(/\s+/g, " ").trim();
+  const start = at < 0 ? 0 : Math.max(0, at - 60);
+  return body.slice(start, start + max).replace(/\s+/g, " ").trim();
 }
 
 /** Keyword search over the indexed documents. `mode` semantic falls back. */
@@ -53,11 +57,28 @@ export function searchLibrary(query, limit = 8, mode = "keyword") {
   return rows.map((row) => ({
     path: row.path,
     title: row.title || path.basename(row.path),
-    snippet: snippetFor(row.path, query) || String(row.body ?? "").slice(0, SNIPPET_CHARS),
+    snippet: snippetFor(row.body, query),
     score: 1 + row.rank * -0.01,
     modified: 0,
     size: 0,
   }));
+}
+
+/** Reciprocal rank fusion: each list adds 1/(60 + rank) per document. */
+export function fuseByRank(lists, k = 60) {
+  const fused = new Map();
+  for (const list of lists) {
+    list.forEach((hit, rank) => {
+      const entry = fused.get(hit.path);
+      const add = 1 / (k + rank + 1);
+      if (entry) {
+        entry.score += add;
+        if (!entry.snippet && hit.snippet) entry.snippet = hit.snippet;
+        if (!entry.title && hit.title) entry.title = hit.title;
+      } else fused.set(hit.path, { ...hit, score: add });
+    });
+  }
+  return [...fused.values()].sort((a, b) => b.score - a.score);
 }
 
 /** The Search screen's search command: keyword, semantic, or hybrid. */
@@ -66,21 +87,19 @@ export async function searchIndex({ query, mode, limit }) {
   const { embeddingRunning, vectorSearch } = await import("./embedding.mjs");
 
   let hits;
+  // A meaning search that fails (the model stopped, an HTTP error) falls
+  // back to words instead of failing the whole search.
+  const meaning = () => vectorSearch(query, wanted).catch(() => []);
   if (mode === "semantic" && embeddingRunning()) {
-    hits = await vectorSearch(query, wanted);
+    hits = await meaning();
+    if (hits.length === 0) hits = searchLibrary(query, wanted, "keyword");
   } else if (mode === "hybrid" && embeddingRunning()) {
-    // Both lists, interleaved by score; keyword keeps exact-word recall,
+    // Both lists, fused by rank (reciprocal rank fusion): keyword scores
+    // and cosine similarities are on different scales, so the position in
+    // each list counts, not the raw score. Keyword keeps exact-word recall,
     // meaning catches the paraphrases.
-    const [keyword, semantic] = await Promise.all([
-      searchLibrary(query, wanted, "keyword"),
-      vectorSearch(query, wanted),
-    ]);
-    const byPath = new Map();
-    for (const hit of [...keyword, ...semantic]) {
-      const existing = byPath.get(hit.path);
-      if (!existing || hit.score > existing.score) byPath.set(hit.path, hit);
-    }
-    hits = [...byPath.values()].sort((a, b) => b.score - a.score).slice(0, wanted);
+    const [keyword, semantic] = await Promise.all([Promise.resolve(searchLibrary(query, wanted, "keyword")), meaning()]);
+    hits = fuseByRank([keyword, semantic]).slice(0, wanted);
   } else {
     hits = searchLibrary(query, wanted, "keyword");
   }

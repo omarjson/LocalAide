@@ -645,7 +645,8 @@ export async function transcribe(audioBase64) {
   if (choice.delivery === "live") {
     throw AppError.invalidInput("This is a live model; it transcribes while you speak.");
   }
-  const text = await transcribeOnline(choice.provider, choice.model, pcm, seconds);
+  // The whole WAV, header included: providers read the format from it.
+  const text = await transcribeOnline(choice.provider, choice.model, wav, seconds);
   return { text, model: `${choice.provider}:${choice.model}`, ms: Date.now() - started, online: true, language: null };
 }
 

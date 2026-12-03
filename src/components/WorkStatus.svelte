@@ -42,7 +42,8 @@
 
   const done = $derived(todos ? todos.filter((t) => t.status === "done").length : 0);
   const running = $derived(subagents.filter((s) => s.status === "running").length);
-  const failed = $derived(subagents.filter((s) => s.status === "failed").length);
+  const failed = $derived(subagents.filter((s) => s.status === "failed" && !s.stopped).length);
+  const stopped = $derived(subagents.filter((s) => s.status === "failed" && s.stopped).length);
   const stepOf = (s: ToolPart) => s.steps?.at(-1) ?? (s.status === "running" ? "Starting" : "");
   const elapsedLabel = $derived.by(() => {
     if (startedAt === null) return "";
@@ -68,13 +69,14 @@
     {#if subagents.length > 0}
       <button type="button" class="ws-chip" aria-expanded={openPanel === "agents"} onclick={() => (openPanel = openPanel === "agents" ? null : "agents")} aria-label={`Subagents: ${running} running, ${subagents.length} in this chat`}>
         <span class="flex -space-x-1.5" aria-hidden="true">
-          {#each subagents.slice(-3) as s (s.id)}
-            <span class={`ws-avatar ${s.status === "running" ? "ws-avatar-live" : s.status === "failed" ? "ws-avatar-bad" : ""}`}><Icon name={s.status === "done" ? "check" : s.status === "failed" ? "alert" : "users"} class="h-2.5 w-2.5" /></span>
+          {#each subagents.slice(-3) as s, i (i)}
+            <span class={`ws-avatar ${s.status === "running" ? "ws-avatar-live" : s.status === "failed" && !s.stopped ? "ws-avatar-bad" : ""}`}><Icon name={s.status === "done" ? "check" : s.status === "failed" ? "alert" : "users"} class="h-2.5 w-2.5" /></span>
           {/each}
         </span>
-        {running > 0 ? "Running" : "Completed"}
+        {running > 0 ? "Running" : "Subagents"}
         <span class="tabular-nums text-ink-400">{running > 0 ? running : subagents.length}</span>
         {#if failed > 0}<span class="text-rose-300">· {failed} failed</span>{/if}
+        {#if stopped > 0}<span class="text-ink-500">· {stopped} stopped</span>{/if}
       </button>
     {/if}
     {#if live && startedAt !== null && elapsedLabel}
@@ -86,7 +88,7 @@
     {/if}
 
     {#if openPanel}
-      <div class="ws-panel surface-glass" role="dialog" aria-label={openPanel === "todos" ? "Plan" : "Subagents"} in:fly={{ y: 6, duration: dur(motion.base), easing: motion.enter }}>
+      <div class="ws-panel surface-glass" role="group" aria-label={openPanel === "todos" ? "Plan" : "Subagents"} in:fly={{ y: 6, duration: dur(motion.base), easing: motion.enter }}>
         {#if openPanel === "todos" && todos}
           <div class="mb-2 flex items-center gap-2 text-sm font-semibold text-ink-100"><Icon name="list-check" class="h-4 w-4 text-ink-400" />Plan<span class="text-xs font-normal tabular-nums text-ink-500">{done} of {todos.length} done</span></div>
           {#if planPercent !== null}
@@ -98,24 +100,25 @@
         {:else}
           <div class="mb-2 flex items-center gap-2 text-sm font-semibold text-ink-100"><Icon name="users" class="h-4 w-4 text-ink-400" />Subagents<span class="text-xs font-normal text-ink-500">They search and read; they cannot change anything.</span></div>
           <ul class="max-h-80 space-y-1 overflow-y-auto">
-            {#each [...subagents].reverse() as s (s.id)}
+            {#each [...subagents].reverse() as s, i (i)}
               <li class="rounded-lg border border-ink-800 bg-ink-900/60">
-                <button type="button" class="flex w-full items-start gap-2.5 px-2.5 py-2 text-left" aria-expanded={expanded === s.id} onclick={() => (expanded = expanded === s.id ? null : s.id)}>
+                <button type="button" class="flex w-full items-start gap-2.5 px-2.5 py-2 text-left" aria-expanded={expanded === `${i}:${s.id}`} onclick={() => (expanded = expanded === `${i}:${s.id}` ? null : `${i}:${s.id}`)}>
                   <span class="mt-0.5 shrink-0">
                     {#if s.status === "running"}<span class="block h-3.5 w-3.5 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500"></span>
                     {:else if s.status === "done"}<Icon name="check" class="h-3.5 w-3.5 text-emerald-400" />
+                    {:else if s.stopped}<Icon name="stop" class="h-3.5 w-3.5 text-ink-500" />
                     {:else}<Icon name="alert" class="h-3.5 w-3.5 text-rose-300" />{/if}
                   </span>
                   <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-medium text-ink-100">{s.detail || "Subagent"}</span>
-                    <span class={`block truncate text-xs ${s.status === "failed" ? "text-rose-300" : "text-ink-500"}`}>{s.status === "failed" ? s.summary || "Failed" : stepOf(s)}</span>
+                    <span class={`block truncate text-xs ${s.status === "failed" && !s.stopped ? "text-rose-300" : "text-ink-500"}`}>{s.stopped ? "Stopped" : s.status === "failed" ? s.summary || "Failed" : stepOf(s)}</span>
                   </span>
-                  <Icon name="chevron-down" class={`mt-1 h-3.5 w-3.5 shrink-0 text-ink-500 transition-transform duration-200 ${expanded === s.id ? "rotate-180" : ""}`} />
+                  <Icon name="chevron-down" class={`mt-1 h-3.5 w-3.5 shrink-0 text-ink-500 transition-transform duration-200 ${expanded === `${i}:${s.id}` ? "rotate-180" : ""}`} />
                 </button>
-                {#if expanded === s.id}
+                {#if expanded === `${i}:${s.id}`}
                   <div class="space-y-2 border-t border-ink-800 px-2.5 pb-2.5 pt-2">
                     {#if s.steps?.length}
-                      <ol class="space-y-0.5 text-xs text-ink-400">{#each s.steps as step, i (i)}<li class="truncate">· {step}</li>{/each}</ol>
+                      <ol class="space-y-0.5 text-xs text-ink-400">{#each s.steps as step, j (j)}<li class="break-words">· {step}</li>{/each}</ol>
                     {/if}
                     {#if s.output.trim()}<pre class="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-2 text-xs leading-5 text-ink-300">{s.output}</pre>{/if}
                   </div>

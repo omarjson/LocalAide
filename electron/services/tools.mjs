@@ -10,9 +10,9 @@ import { AppError } from "../core/errors.mjs";
 import { run } from "../core/db.mjs";
 import { TOOLS } from "./toolSpecs.mjs";
 import { searchWeb, readPage } from "./websearch.mjs";
-import { searchLibrary } from "./library.mjs";
+import { searchLibrary, searchIndex } from "./library.mjs";
 import { loadConfig } from "../core/config.mjs";
-import { createNote } from "./memory.mjs";
+import { createNote, listNotes } from "./memory.mjs";
 
 const MAX_READ_BYTES = 512 * 1024;
 const MAX_OUTPUT = 60_000;
@@ -97,6 +97,57 @@ function audit(name, action, file, approved, status, details) {
   }
 }
 
+/**
+ * The recall tool's search: indexed documents (by meaning and words when
+ * the meaning model runs, by words otherwise) plus the user's memory
+ * notes, each file once.
+ */
+async function recallSearch(query, limit) {
+  let meaning = false;
+  let docs = [];
+  try {
+    const { embeddingRunning } = await import("./embedding.mjs");
+    meaning = embeddingRunning();
+  } catch {
+    meaning = false;
+  }
+  try {
+    docs = meaning ? await searchIndex({ query, mode: "hybrid", limit }) : searchLibrary(query, limit);
+  } catch {
+    docs = searchLibrary(query, limit);
+    meaning = false;
+  }
+  // Notes matched by their words: the more query words a note has, the better.
+  const words = query.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  let notes = [];
+  try {
+    notes = listNotes()
+      .map((n) => {
+        const hay = `${n.title}\n${n.content ?? ""}`.toLowerCase();
+        const score = words.filter((w) => hay.includes(w)).length;
+        return { n, score };
+      })
+      .filter((x) => x.score > 0 && x.score >= Math.ceil(words.length / 2))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map(({ n, score }) => {
+        const body = String(n.content ?? "");
+        const at = Math.max(0, body.toLowerCase().indexOf(words.find((w) => body.toLowerCase().includes(w)) ?? ""));
+        return { path: n.path, title: n.title || "Note", snippet: body.slice(Math.max(0, at - 60), at + 200).replace(/\s+/g, " ").trim(), score };
+      });
+  } catch {
+    notes = [];
+  }
+  const seen = new Set();
+  const merged = [];
+  for (const hit of [...docs, ...notes]) {
+    if (seen.has(hit.path)) continue;
+    seen.add(hit.path);
+    merged.push(hit);
+  }
+  return { docs: merged.slice(0, limit + 2), meaning };
+}
+
 /** The provider the chat's web tools use: the one picked in Settings. */
 function chatSearchProvider() {
   const wanted = loadConfig().web_search?.provider;
@@ -174,19 +225,22 @@ export async function runTool(name, args, { approved = false, signal, cwdRoot, c
         };
       }
       case "recall": {
-        const docs = searchLibrary(String(args.query ?? ""), 6);
+        const query = String(args.query ?? "").trim();
+        if (!query) return { ok: false, summary: "No search words.", output: "Give the search a few words in `query`." };
+        const { docs, meaning } = await recallSearch(query, 6);
         const first = claim(docs.length);
+        const note = meaning ? "" : "(These matched the words only: no meaning model is running, so a differently worded match may be missed.)\n\n";
         const text = docs.map((d, i) => `[${first + i}] ${d.title} (${d.path})\n${d.snippet}`).join("\n\n");
         audit(name, "recall", null, approved, "ok", `${docs.length} matches`);
         return {
           ok: true,
-          summary: `${docs.length} matches`,
-          output: text || "Nothing saved matches that.",
+          summary: `${docs.length} ${docs.length === 1 ? "match" : "matches"}`,
+          output: text ? note + text : `Nothing saved matches "${query}".${meaning ? "" : " The search matched words only; try other words."}`,
           citations: docs.map((d, i) => ({
             index: first + i,
             source: d.path,
             title: d.title,
-            snippet: d.snippet.slice(0, 300),
+            snippet: String(d.snippet ?? "").slice(0, 300),
             score: d.score ?? 0,
           })),
         };

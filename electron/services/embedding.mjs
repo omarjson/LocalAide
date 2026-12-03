@@ -12,7 +12,7 @@ import { log } from "../core/log.mjs";
 import { loadConfig, updateConfig } from "../core/config.mjs";
 import { getEntry, modelFilePath } from "./models.mjs";
 import { activeBinary } from "./engine.mjs";
-import { chunkCoverage, missingEmbeddings, storeEmbedding, embeddedChunks } from "./indexer.mjs";
+import { chunkCoverage, clearEmbeddings, missingEmbeddings, storeEmbedding, embeddedChunks } from "./indexer.mjs";
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -34,7 +34,7 @@ export function embeddingStatus() {
     engine: running ? "llama-server" : "not-running",
     model_id: running?.modelId ?? loadConfig().embedding_model ?? null,
     dimension: running?.dimension ?? null,
-    ready: Boolean(running),
+    ready: Boolean(running && running.dimension !== null),
     total_chunks: coverage.total_chunks,
     embedded_chunks: coverage.embedded_chunks,
   };
@@ -124,7 +124,8 @@ export function stopEmbeddingEngine() {
   }
 }
 
-export const embeddingRunning = () => running !== null;
+/** True once the meaning model answers (loading does not count). */
+export const embeddingRunning = () => running !== null && running.dimension !== null;
 
 /** One embeddings call: N texts in, N vectors out. */
 export async function embedTexts(texts) {
@@ -183,7 +184,8 @@ export async function selectEmbeddingModel(modelId) {
     c.embedding_model = modelId;
   });
   await startEmbeddingEngine(modelId);
-  void backfillEmbeddings().catch((e) => log("warn", "embedding backfill failed", String(e)));
+  // Every chunk, not only the first 1,280: keep going until none is missing.
+  void backfillEmbeddings({ maxBatches: Number.MAX_SAFE_INTEGER }).catch((e) => log("warn", "embedding backfill failed", String(e)));
   return embeddingStatus();
 }
 

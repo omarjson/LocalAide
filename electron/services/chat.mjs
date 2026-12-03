@@ -355,7 +355,7 @@ async function runChat(req, { job, emit, controller }) {
   let toolCallsCount = 0;
   const MAX_ROUNDS = mode.max_rounds;
   // Every source in this answer gets its own [n], across searches and subagents.
-  const claimCitations = citationCounter();
+  const claimCitations = citationCounter(Number(req.citation_start) || 1);
   // Subagents and look-ups run side by side, a few at a time.
   const subagentGate = makeGate(3);
   const toolGate = makeGate(4);

@@ -27,7 +27,7 @@
     }
   });
   const tokenLabel = $derived(agent?.tokens !== null && agent?.tokens !== undefined ? `${agent.tokens.toLocaleString("en-US")} tokens` : null);
-  const statusLabel = $derived(!agent ? "" : agent.status === "running" ? "Running" : agent.status === "done" ? "Done" : agent.status === "failed" ? "Failed" : agent.status === "waiting" ? "Waiting" : "Not allowed");
+  const statusLabel = $derived(!agent ? "" : agent.status === "running" ? "Running" : agent.status === "done" ? "Done" : agent.status === "failed" ? (agent.stopped ? "Stopped" : "Failed") : agent.status === "waiting" ? "Waiting" : "Not allowed");
 </script>
 
 {#if agent}

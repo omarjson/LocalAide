@@ -119,6 +119,7 @@ export function settleParts(parts: MessagePart[], now: number): void {
   for (const p of parts) {
     if (p.type === "tool" && (p.status === "running" || p.status === "waiting")) {
       p.status = "failed";
+      p.stopped = true;
       if (!p.summary) p.summary = "Stopped";
     }
   }

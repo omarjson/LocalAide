@@ -95,10 +95,21 @@ export function saveCloudProvider(req) {
     // but a key is never copied to a provider at another address.
     const key = req.api_key === undefined ? (existing?.api_key ?? "") : String(req.api_key ?? "").trim();
     if (existing) {
+      const originOf = (url) => {
+        try {
+          return new URL(url).origin.toLowerCase();
+        } catch {
+          return String(url).toLowerCase();
+        }
+      };
+      // Moving a provider to another site drops its key: the key was given
+      // to the old site and must never be sent to the new one unasked.
+      const moved = originOf(existing.base_url) !== originOf(baseUrl);
       existing.label = label;
       existing.base_url = baseUrl;
       existing.model = model;
       if (req.api_key !== undefined) existing.api_key = key;
+      else if (moved) existing.api_key = "";
       savedId = existing.id;
       return;
     }
@@ -271,7 +282,7 @@ export async function refreshProviderModels(providerId) {
     saved.models = models;
     saved.check = { ok: true, at: nowSecs(), model_count: models.length, error: null };
   });
-  auditCloud(provider.id, provider.base_url, "", "load models", `${models.length} models`, true);
+  auditCloud(provider.id, provider.base_url, "", "load models", `${models.length} models`, 0, true);
   return models;
 }
 
@@ -286,13 +297,13 @@ export async function testProvider(providerId) {
       const saved = c.cloud_providers.find((p) => p.id === providerId);
       if (saved) saved.check = { ok: true, at: nowSecs(), model_count: models.length, error: null };
     });
-    auditCloud(provider.id, provider.base_url, "", "test", `${models.length} models`, true);
+    auditCloud(provider.id, provider.base_url, "", "test", `${models.length} models`, 0, true);
   } catch (e) {
     updateConfig((c) => {
       const saved = c.cloud_providers.find((p) => p.id === providerId);
       if (saved) saved.check = { ok: false, at: nowSecs(), model_count: 0, error: e.message ?? String(e) };
     });
-    auditCloud(provider.id, provider.base_url, "", "test", String(e?.message ?? e), false);
+    auditCloud(provider.id, provider.base_url, "", "test", String(e?.message ?? e), 0, false);
     throw e;
   }
   return cloudConfigStatus();
@@ -352,7 +363,7 @@ export const PROVIDER_PRESETS = [
 // ---- The audit: what left this computer --------------------------------
 
 /** One row in the cloud audit, with the host only (no path or key). */
-function auditRow(providerId, baseUrl, kind, summary, bytes, ok) {
+function auditRow(providerId, baseUrl, model, kind, summary, bytes, ok) {
   let host = "";
   try {
     host = new URL(baseUrl).host;
@@ -364,7 +375,7 @@ function auditRow(providerId, baseUrl, kind, summary, bytes, ok) {
     run(
       `INSERT INTO cloud_audit (timestamp, host, base_url, provider_id, kind, summary, bytes, ok, detail)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      Date.now(), host, baseUrl, providerId ?? "", kind ?? "", String(summary ?? ""), Math.max(0, Math.round(bytes) || 0), ok ? 1 : 0,
+      Date.now(), host, baseUrl, providerId ?? "", kind ?? "", `${model ? `${model}: ` : ""}${String(summary ?? "")}`, Math.max(0, Math.round(Number(bytes)) || 0), ok ? 1 : 0,
     );
   } catch (e) {
     log("warn", `cloud audit write failed: ${e?.message ?? e}`);
