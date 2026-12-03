@@ -149,14 +149,14 @@ export const TOOLS = {
   },
   subagent: {
     title: "Run a subagent",
-    group: "chat",
+    group: "subagent",
     risky: false,
     description:
-      "Hand one self-contained job to a helper that works on its own and reports back. Use it for a big, separable piece of reading or checking.",
+      "Hand one self-contained research job to a helper that works on its own and reports back with sources. It can search the web (when Web is on), read pages, search the user's notes and read files, but cannot change anything. Call it several times in one step to run several jobs at the same time, for example one per topic or per source.",
     parameters: object(
       {
         title: { type: "string", description: "A few words naming the job." },
-        task: { type: "string", description: "Everything the subagent needs to know." },
+        task: { type: "string", description: "Everything the subagent needs to know: the question, what to look for, and what to report." },
       },
       ["title", "task"],
     ),
@@ -193,10 +193,11 @@ export function toolsFor({ useWeb, useRecall, useFiles, useSkills, useShell, use
 /**
  * The tools a sub-agent gets: read-only, web + notes + files. It can look
  * things up and report back, never change anything, and never spawn its own
- * sub-agents. useRecall follows the memory setting, like the main chat.
+ * sub-agents. useRecall follows the memory setting and useWeb the chat's
+ * Web switch, like the main chat: no network unless the user allowed it.
  */
-export function subagentTools({ useRecall = true } = {}) {
-  return toolsFor({ useWeb: true, useRecall, useFiles: true, readOnly: true });
+export function subagentTools({ useRecall = true, useWeb = true } = {}) {
+  return toolsFor({ useWeb, useRecall, useFiles: true, readOnly: true });
 }
 
 /** The OpenAI tool schemas for a set of names. */

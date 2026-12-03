@@ -34,7 +34,7 @@
 // Exit codes: 0 on success, 1 on bad usage, disagreement, or a missing
 // version in any file.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -70,9 +70,10 @@ function tauriConfVersion(text) {
   }
 }
 
-/** The ai-desktop-assistant [[package]] block, or null. */
+/** The app's own [[package]] block in Cargo.lock, or null. */
 function lockBlock(text) {
-  const start = text.indexOf('[[package]]\nname = "ai-desktop-assistant"');
+  let start = text.indexOf('[[package]]\nname = "localaide"\n');
+  if (start < 0) start = text.indexOf('[[package]]\nname = "ai-desktop-assistant"');
   if (start < 0) return null;
   const end = text.indexOf("[[package]]", start + 1);
   return text.slice(start, end < 0 ? text.length : end);
@@ -98,8 +99,22 @@ const READERS = [
   ["README.md", readmeVersion],
 ];
 
+// The Tauri shell's files, checked by scripts/ci/check-versions.mjs too.
+// Optional, so a test root with only the files above still works. The
+// lock file is bumped but never compared: cargo rewrites it on its own.
+const TAURI_READERS = [
+  ["src-tauri/Cargo.toml", cargoTomlVersion],
+  ["src-tauri/tauri.conf.json", tauriConfVersion],
+];
+const TAURI_WRITERS = [
+  ["src-tauri/Cargo.toml", replaceCargoTomlVersion],
+  ["src-tauri/tauri.conf.json", replaceJsonVersion],
+  ["src-tauri/Cargo.lock", replaceCargoLockVersion],
+];
+const present = (root) => ([rel]) => existsSync(join(root, rel));
+
 function readVersions(root) {
-  return READERS.map(([rel, readVersion]) => {
+  return [...READERS, ...TAURI_READERS.filter(present(root))].map(([rel, readVersion]) => {
     let version = null;
     try {
       version = readVersion(read(root, rel));
@@ -130,9 +145,9 @@ function replaceCargoTomlVersion(text, next) {
 
 function replaceCargoLockVersion(text, next) {
   const block = lockBlock(text);
-  if (!block) throw new Error('no ai-desktop-assistant package in Cargo.lock');
+  if (!block) throw new Error("no app package in Cargo.lock");
   const replaced = block.replace(/^version = "[^"]+"/m, `version = "${next}"`);
-  if (replaced === block) throw new Error("no version in the ai-desktop-assistant block");
+  if (replaced === block) throw new Error("no version in the app's Cargo.lock block");
   // Reassemble: only this block changes, so cfg_aliases (and every other
   // package) is untouched by construction.
   const start = text.indexOf(block);
@@ -224,7 +239,7 @@ function main() {
   const current = [...distinct][0];
   if (current === target) usageError(`already at ${target}`);
 
-  for (const [rel, replace] of WRITERS) {
+  for (const [rel, replace] of [...WRITERS, ...TAURI_WRITERS.filter(present(root))]) {
     const before = read(root, rel);
     const after = replace(before, target);
     if (dryRun) {

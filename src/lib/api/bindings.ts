@@ -149,6 +149,8 @@ export type MessagePart =
       steps?: string[];
       /** Subagents: tokens the run used (prompt + answer), once known. */
       tokens?: number | null;
+      /** The answer was stopped while this tool ran (status is "failed"). */
+      stopped?: boolean;
       /** save_skill: the change Undo reverts, and whether it was undone. */
       skill?: { change_id: string; name: string; action: string; undone?: boolean } | null;
     }
@@ -872,6 +874,8 @@ export interface ChatStreamRequest {
   rich_output?: boolean;
   /** Continue a stopped answer; `message` is ignored and the model picks up the last assistant turn. */
   resume?: boolean;
+  /** The first [n] this answer's new sources get (a resume continues after the old ones). */
+  citation_start?: number;
 }
 
 export type ChatModeId = "standard" | "strict" | "unrestricted" | "autonomous";

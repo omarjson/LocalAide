@@ -1336,7 +1336,7 @@
     }
     if (!taken) {
       if (run.moveToQueue(note.id)) {
-        showToast("The answer had already finished — your note is run.queued as the next message.");
+        showToast("The answer had already finished — your note is queued as the next message.");
       }
     }
   };
@@ -1358,6 +1358,14 @@
     else void send(false, note.text);
   };
 
+
+  // Every send gets a number. Events from an answer that was stopped, or
+  // that belongs to a chat the user left, arrive late; they must not touch
+  // the run that is current now.
+  let runSeq = 0;
+  // Stop pressed before the backend answered with the job id: the job is
+  // cancelled as soon as its id arrives.
+  let stopRequested = false;
 
   // `queuedText` sends a queued message: its text only, leaving the draft
   // and any files waiting in the box alone.
@@ -1482,7 +1490,11 @@
       if (!msg.parts) msg.parts = [];
       return msg.parts;
     };
+    const mySeq = ++runSeq;
+    stopRequested = false;
+    const current = () => mySeq === runSeq;
     const fail = (message: string) => {
+      if (!current()) return;
       settleParts(parts(), performance.now());
       if (!answer().content.trim()) answer().content = "I could not answer that. Try again.";
       answer().error = true;
@@ -1497,7 +1509,7 @@
     };
 
     try {
-      run.activeJobId = await api.streamChat(
+      const jobId = await api.streamChat(
         {
           message: userMsg,
           resume,
@@ -1525,9 +1537,16 @@
           learn_skills: learnSkills,
           use_subagents: useSubagents,
           rich_output: visuals,
+          // A resumed answer numbers its new sources after the ones it has.
+          citation_start: resume ? Math.max(0, ...(assistantMsg.citations ?? []).map((c) => c.index)) + 1 : 1,
         },
         (event) => {
           const now = performance.now();
+          // A stopped or abandoned run only closes its own parts.
+          if (!current()) {
+            if (event.type === "done" || event.type === "error") settleParts(parts(), now);
+            return;
+          }
           if (event.type === "token") {
             if (firstTokenAt === null) firstTokenAt = now;
             appendText(parts(), event.payload.token, now);
@@ -1577,8 +1596,12 @@
               answer().steps = [...(answer().steps ?? []), label];
             }
           } else if (event.type === "citation") {
+            // Subagents report sources side by side, so they can arrive out
+            // of order: keep the list sorted by number.
             const cur = answer().citations || [];
-            if (!cur.some((c) => c.index === event.payload.index)) answer().citations = [...cur, event.payload];
+            if (!cur.some((c) => c.index === event.payload.index)) {
+              answer().citations = [...cur, event.payload].sort((a, b) => a.index - b.index);
+            }
           } else if (event.type === "done") {
             settleParts(parts(), now);
             lastCacheRate = event.payload.prompt_tokens && event.payload.cache_tokens
@@ -1656,6 +1679,9 @@
           }
         },
       );
+      if (current()) run.activeJobId = jobId;
+      // Stop was pressed before the job id came back: cancel it now.
+      if (stopRequested || !current()) void api.cancelChat(jobId).catch(() => undefined);
     } catch (e: unknown) {
       fail(errorMessage(e));
     }
@@ -1663,13 +1689,11 @@
 
   const stopGenerating = async () => {
     if (!run.streaming) return;
-    if (run.activeJobId) {
-      try {
-        await api.cancelChat(run.activeJobId);
-      } catch (e: unknown) {
-        chatError = `The response could not stop: ${errorMessage(e)}`;
-      }
-    }
+    const jobId = run.activeJobId;
+    // The run ends here, at once: the backend's late "done" for it is
+    // ignored, so it cannot end, park or persist the next run.
+    runSeq += 1;
+    stopRequested = jobId === null;
     run.streaming = false;
     run.activeJobId = null;
     approvals = {};
@@ -1677,7 +1701,15 @@
     if (last?.role === "assistant" && last.parts) settleParts(last.parts, performance.now());
     liveStatus = "Answer stopped.";
     run.stoppedAnswer = true;
-    persistCurrentThread();
+    run.parkSteers();
+    void persistCurrentThread();
+    if (jobId) {
+      try {
+        await api.cancelChat(jobId);
+      } catch {
+        /* the answer already ended on its own: it is stopped either way */
+      }
+    }
   };
 
   // Continue a stopped answer where it left off: the partial answer stays
@@ -2447,6 +2479,7 @@
   // Leaving Chat while an answer streams stops it and keeps what arrived.
   onDestroy(() => {
     if (!run.streaming) return;
+    runSeq += 1;
     if (run.activeJobId) void api.cancelChat(run.activeJobId).catch(() => undefined);
     run.streaming = false;
     run.activeJobId = null;

@@ -248,7 +248,11 @@
     }
   };
 
-  const applyProgress = (id: string, event: { percent: number; downloaded_bytes: number; total_bytes: number; speed_bps: number; status: string }) => {
+  const applyProgress = (id: string, event: { percent: number; downloaded_bytes: number; total_bytes: number; speed_bps: number; status: string; error?: string }) => {
+    if (event.status === "failed") {
+      const name = models.find((model) => model.id === id)?.name ?? "The model";
+      actionError = `${name} did not download: ${event.error || "the download failed"}. Try again.`;
+    }
     models = models.map((model) => model.id === id
       ? {
           ...model,

@@ -151,6 +151,11 @@ export function createSkill(name, description, tags, body, source = null, licens
 }
 
 export function updateSkill(pathStr, name, description, tags, body) {
+  // The same limit as a new skill: a file over it would stop loading and
+  // the skill would vanish from the list.
+  if (Buffer.byteLength(String(body ?? "")) > MAX_SKILL_BYTES - 2048) {
+    throw AppError.invalidInput("This skill is too long to save (over 256 KB). Shorten it first.");
+  }
   const file = guardPath(pathStr);
   const previous = readSkillFile(file);
   const skill = {

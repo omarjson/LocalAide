@@ -65,6 +65,7 @@ const USES = {
   skills: "look at the user's saved skills when a task may match one",
   shell: "run terminal commands in the workspace when the user asks you to run, build or check something, and read the output before you answer",
   mcp: "use the tools from the user's MCP servers for what they describe",
+  subagents: "hand a big, separable research or reading job to a subagent (several subagents called in the same step work at the same time), then build your answer from their reports and keep their [n] citations",
 };
 
 const USES_COMPACT = {
@@ -74,6 +75,7 @@ const USES_COMPACT = {
   skills: "use saved skills",
   shell: "run terminal commands",
   mcp: "use MCP tools",
+  subagents: "hand research jobs to subagents",
 };
 
 /**

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appDir, backupDir } from "../core/paths.mjs";
 import { AppError } from "../core/errors.mjs";
-import { loadConfig, invalidateConfig } from "../core/config.mjs";
+import { loadConfig, invalidateConfig, writeConfig } from "../core/config.mjs";
 import { appVersion } from "./updates.mjs";
 
 const MAGIC_V3 = Buffer.from("LOCALAIDE-BACKUP-v3");
@@ -46,8 +46,11 @@ function collectDir(dir, prefix) {
     if (ext !== ".json" && ext !== ".md") continue;
     // Only small text files are backed up; model and database files are
     // reproducible and far too large to embed here.
+    // Conversations are the only copy of a chat, so their cap is far
+    // higher than a note's.
     const stat = fs.statSync(file);
-    if (stat.size > 4 * 1024 * 1024) continue;
+    const cap = prefix === "conversations" ? 64 * 1024 * 1024 : 4 * 1024 * 1024;
+    if (stat.size > cap) continue;
     out.push({ rel_path: `${prefix}/${name}`, content: fs.readFileSync(file, "utf8") });
   }
   return out;
@@ -375,7 +378,8 @@ export function backupRestore({ fileName, passphrase, restoreConfig = false, tar
       skippedNewerConfig = true;
     } else {
       const merged = mergeRestoredConfig(current, payload.config);
-      fs.writeFileSync(configFile, JSON.stringify(merged, null, 2), "utf8");
+      // Atomic and owner-only, like every other config write: it may hold keys.
+      writeConfig(merged);
       invalidateConfig();
       configRestored = true;
     }

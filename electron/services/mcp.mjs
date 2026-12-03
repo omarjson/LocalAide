@@ -40,6 +40,13 @@ class StdioTransport {
       windowsHide: true,
     });
     this.child = child;
+    // Writing to a server that exited raises EPIPE on stdin; fail the
+    // waiting requests at once instead of letting them time out.
+    child.stdin.on("error", (e) => {
+      this.dead = true;
+      for (const [, pending] of this.pending) pending.reject(AppError.internal(`The MCP server stopped reading: ${e?.code ?? e}`));
+      this.pending.clear();
+    });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       this.buffer += chunk;
@@ -99,7 +106,14 @@ class StdioTransport {
           reject(e);
         },
       });
-      this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      try {
+        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      } catch (e) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        this.dead = true;
+        reject(AppError.internal(`The MCP server is not running: ${e?.message ?? e}`));
+      }
     });
   }
 
@@ -158,6 +172,9 @@ class HttpTransport {
     const session = response.headers.get("mcp-session-id");
     if (session) this.session = session;
     if (!response.ok) {
+      // 404 to a request with a session id means the session expired
+      // (MCP spec): this connection is spent and the next call reconnects.
+      if (response.status === 404 && this.session) this.dead = true;
       throw new AppError("PROVIDER_ERROR", `The MCP server answered ${response.status}.`);
     }
     const contentType = response.headers.get("content-type") ?? "";
@@ -197,6 +214,7 @@ class HttpTransport {
 
   stop() {
     this.session = null;
+    this.dead = true;
   }
 }
 
@@ -210,24 +228,54 @@ const transportFor = (serverConfig, serverId) =>
 /** Live connections and their cached tool lists, keyed by server id. */
 const connections = new Map();
 
+/** Connections being opened, so concurrent callers share one start. */
+const connecting = new Map();
+/** Servers that failed to start recently: skipped for a minute, not retried every turn. */
+const failedAt = new Map();
+const RETRY_AFTER_MS = 60_000;
+
 async function connect(serverId) {
   const existing = connections.get(serverId);
   if (existing && !existing.transport.dead) return existing;
-  const config = loadConfig().mcp_servers.find((s) => s.id === serverId);
-  if (!config) throw AppError.invalidInput("That MCP server no longer exists.");
-  const transport = transportFor(config, serverId);
-  await transport.start();
-  const init = await transport.request("initialize", {
-    protocolVersion: PROTOCOL_VERSION,
-    capabilities: {},
-    clientInfo: CLIENT_INFO,
-  });
-  transport.notify("notifications/initialized");
-  const connection = { transport, name: init?.serverInfo?.name ?? config.name, tools: null };
-  connections.set(serverId, connection);
-  log("info", "mcp connected", `${config.name}: ${connection.name}`);
-  return connection;
+  if (existing) connections.delete(serverId);
+  if (connecting.has(serverId)) return connecting.get(serverId);
+  const opening = (async () => {
+    const config = loadConfig().mcp_servers.find((s) => s.id === serverId);
+    if (!config) throw AppError.invalidInput("That MCP server no longer exists.");
+    const transport = transportFor(config, serverId);
+    try {
+      await transport.start();
+      const init = await transport.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: CLIENT_INFO,
+      });
+      transport.notify("notifications/initialized");
+      const connection = { transport, name: init?.serverInfo?.name ?? config.name, tools: null };
+      connections.set(serverId, connection);
+      failedAt.delete(serverId);
+      log("info", "mcp connected", `${config.name}: ${connection.name}`);
+      return connection;
+    } catch (e) {
+      // A server that cannot start must not stay running half-open.
+      transport.stop();
+      failedAt.set(serverId, Date.now());
+      throw e;
+    }
+  })();
+  connecting.set(serverId, opening);
+  try {
+    return await opening;
+  } finally {
+    connecting.delete(serverId);
+  }
 }
+
+/** True when a server failed to start within the last minute (the chat skips it). */
+const recentlyFailed = (serverId) => {
+  const at = failedAt.get(serverId);
+  return at !== undefined && Date.now() - at < RETRY_AFTER_MS;
+};
 
 async function listTools(serverId, { refresh = false } = {}) {
   const connection = await connect(serverId);
@@ -262,6 +310,7 @@ export function shutdownMcp() {
 }
 
 export const dropConnection = (serverId) => {
+  failedAt.delete(serverId);
   const connection = connections.get(serverId);
   if (connection) {
     connection.transport.stop();
@@ -381,13 +430,19 @@ export async function serverSpecs(serverId) {
   try {
     tools = await listTools(serverId);
   } catch (e) {
-    log("warn", "mcp tools unavailable", `${server.name}: ${e?.message ?? e}`);
+    failedAt.set(serverId, Date.now());
+    log("warn", "mcp tools unavailable", `${server.name}: ${e?.detail ?? e?.message ?? e}`);
     return [];
   }
   const specs = [];
   for (const tool of tools) {
-    const name = toolNameFor(server.name, tool.name);
-    if (specs.some((s) => s.name === name)) continue;
+    let name = toolNameFor(server.name, tool.name);
+    // Two tools that clean to the same wire name keep both: the second gets
+    // a short stable hash instead of being dropped.
+    if (specs.some((s) => s.name === name)) {
+      const hash = crypto.createHash("sha1").update(`${serverId}:${tool.name}`).digest("hex").slice(0, 6);
+      name = `${name.slice(0, 57)}_${hash}`;
+    }
     const description = String(tool.description ?? "").trim() || `${tool.name} (from ${server.name})`;
     specs.push({
       name,
@@ -409,19 +464,39 @@ export async function specsForChat(requestedIds) {
   const servers = (cfg.mcp_servers ?? []).filter(
     (s) => s.enabled !== false && (!Array.isArray(requestedIds) || requestedIds.length === 0 || requestedIds.includes(s.id)),
   );
+  // Servers start side by side; one that is slow or broken costs its own
+  // timeout once, not one timeout per server, and is skipped for a minute.
+  const lists = await Promise.allSettled(
+    servers.filter((server) => !recentlyFailed(server.id) || connections.has(server.id)).map((server) => serverSpecs(server.id)),
+  );
   const specs = [];
-  for (const server of servers) {
-    specs.push(...(await serverSpecs(server.id)));
+  for (const list of lists) {
+    if (list.status !== "fulfilled") continue;
+    for (const spec of list.value) {
+      // Two servers whose names clean to the same prefix keep both tools.
+      if (specs.some((s) => s.name === spec.name)) {
+        const hash = crypto.createHash("sha1").update(`${spec.serverId}:${spec.toolName}`).digest("hex").slice(0, 6);
+        specs.push({ ...spec, name: `${spec.name.slice(0, 57)}_${hash}` });
+      } else specs.push(spec);
+    }
   }
   return specs;
 }
 
-/** Runs an MCP tool the model called, by its wire name. */
-export async function runChatTool(wireName, args) {
-  const specs = await specsForChat(null);
-  const spec = specs.find((s) => s.name === wireName);
-  if (!spec) return { ok: false, text: `No MCP tool called ${wireName} is available right now.` };
-  return callTool(spec.serverId, spec.toolName, args);
+/**
+ * Runs an MCP tool the model called, by its wire name. The chat passes the
+ * spec it offered, so the call goes to that server without listing every
+ * server again.
+ */
+export async function runChatTool(wireName, args, { spec = null } = {}) {
+  const found = spec?.serverId ? spec : (await specsForChat(null)).find((s) => s.name === wireName);
+  if (!found) return { ok: false, text: `No MCP tool called ${wireName} is available right now.` };
+  try {
+    return await callTool(found.serverId, found.toolName, args);
+  } catch (e) {
+    const text = e?.code === "INTERNAL" && e?.detail ? String(e.detail) : String(e?.message ?? e ?? "The MCP tool failed.");
+    return { ok: false, text: text.slice(0, 500) };
+  }
 }
 
 // ---- Presets and import ---------------------------------------------------

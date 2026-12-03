@@ -282,8 +282,11 @@ export async function loadEngine({ modelPath, context = 8192, mmproj = null }) {
   // Wait for health: a large model can take a while to map its weights.
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       running = null;
+      if (child.signalCode === "SIGKILL") {
+        throw new AppError("ENGINE_FAILED", "The model engine was stopped by the system while loading, usually because the computer ran out of memory. Try a smaller model or a smaller context.");
+      }
       throw new AppError("ENGINE_FAILED", "The model engine stopped while loading. See the engine log in Settings → Activity.");
     }
     if (await healthOk(port)) {

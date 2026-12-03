@@ -125,14 +125,16 @@ test("runSubagent loop: a write tool the model hallucinates is refused, never ru
   assert.equal(out.output, "I cannot write files, so I stopped.");
 });
 
-test("runSubagent loop: a model that keeps calling tools stops at the step cap", async () => {
-  let completeCalls = 0;
+test("runSubagent loop: a model that keeps calling tools stops at the step cap, then reports without tools", async () => {
+  const bodies = [];
   let runToolCalls = 0;
-  const stubComplete = async () => {
-    completeCalls += 1;
+  const stubComplete = async (_url, { body }) => {
+    bodies.push(body);
+    // The last request is offered no tools; it writes the report.
+    if (!body.tools?.length) return { content: "Report: found 10 results.", toolCalls: [], usage: { prompt: 5, completion: 5 } };
     return {
       content: "",
-      toolCalls: [{ id: `c${completeCalls}`, name: "web_search", arguments: JSON.stringify({ query: "more" }) }],
+      toolCalls: [{ id: `c${bodies.length}`, name: "web_search", arguments: JSON.stringify({ query: "more" }) }],
       usage: { prompt: 5, completion: 5 },
     };
   };
@@ -151,7 +153,9 @@ test("runSubagent loop: a model that keeps calling tools stops at the step cap",
     { complete: stubComplete, runTool: stubRunTool },
   );
 
-  assert.equal(completeCalls, 10, "loop must stop after 10 rounds");
+  assert.equal(bodies.length, 11, "10 tool rounds plus one report round");
   assert.equal(runToolCalls, 10);
-  assert.equal(out.output, "The helper had nothing to report.");
+  assert.equal(bodies.at(-1).tools, undefined, "the report round offers no tools");
+  assert.equal(out.ok, true);
+  assert.equal(out.output, "Report: found 10 results.");
 });

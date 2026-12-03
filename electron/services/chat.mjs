@@ -64,10 +64,14 @@ export function decideTool(approvalId, decision) {
  * approval_timers countdown: a terminal command runs, or a plan accepts,
  * after that long unless the user declines first. Nothing waits forever.
  */
-function askApproval(emit, { id, title, detail, preview, timer = 0, threadId = null }) {
+function askApproval(emit, { id, title, detail, preview, timer = 0, threadId = null, signal = null }) {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve("stopped");
+      return;
+    }
     const approvalId = crypto.randomUUID();
-    approvals.set(approvalId, { resolve });
+    approvals.set(approvalId, { resolve: (decision) => finish(decision) });
     pendingApprovals.set(approvalId, {
       approval_id: approvalId,
       id,
@@ -81,17 +85,24 @@ function askApproval(emit, { id, title, detail, preview, timer = 0, threadId = n
       type: "tool_approval",
       payload: { approval_id: approvalId, id, title, detail, preview },
     });
-    const finish = (decision) => {
-      if (approvals.delete(approvalId)) {
-        pendingApprovals.delete(approvalId);
-        resolve(decision);
-      }
-    };
-    if (timer > 0) {
-      setTimeout(() => finish("approve"), Math.min(600, Math.round(timer)) * 1000);
-    } else {
-      setTimeout(() => finish("timeout"), 5 * 60_000);
+    let settled = false;
+    // Stop during a wait answers it: a countdown must never run a command
+    // after the user stopped the answer.
+    const onAbort = () => finish("stopped");
+    const timerId =
+      timer > 0
+        ? setTimeout(() => finish("approve"), Math.min(600, Math.round(timer)) * 1000)
+        : setTimeout(() => finish("timeout"), 5 * 60_000);
+    function finish(decision) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timerId);
+      signal?.removeEventListener("abort", onAbort);
+      approvals.delete(approvalId);
+      pendingApprovals.delete(approvalId);
+      resolve(signal?.aborted ? "stopped" : decision);
     }
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -282,7 +293,10 @@ async function runChat(req, { job, emit, controller }) {
   if (!systemPrompt) systemPrompt = "You are LocalAide, a private assistant running on the user's own computer.";
 
   // Tool guidance rides along when any tool group is on.
-  const groups = [useWeb && "web", useRecall && "notes", useFiles && "files", useSkills && "skills", useShell && "shell", mcpSpecs.length > 0 && "mcp"].filter(Boolean);
+  const groups = [
+    useWeb && "web", useRecall && "notes", useFiles && "files", useSkills && "skills", useShell && "shell",
+    mcpSpecs.length > 0 && "mcp", toolNames.includes("subagent") && "subagents",
+  ].filter(Boolean);
   const guidance = (compact ? "" : toolGuidance(groups, mode.id)) || "";
   if (guidance) systemPrompt = `${systemPrompt}\n\n${guidance}`;
 
@@ -340,6 +354,11 @@ async function runChat(req, { job, emit, controller }) {
   let firstTokenAt = null;
   let toolCallsCount = 0;
   const MAX_ROUNDS = mode.max_rounds;
+  // Every source in this answer gets its own [n], across searches and subagents.
+  const claimCitations = citationCounter(Number(req.citation_start) || 1);
+  // Subagents and look-ups run side by side, a few at a time.
+  const subagentGate = makeGate(3);
+  const toolGate = makeGate(4);
 
   while (round < MAX_ROUNDS) {
     round += 1;
@@ -351,18 +370,27 @@ async function runChat(req, { job, emit, controller }) {
     }
     if (controller.signal.aborted) {
       finishRun(emit, req, target, {
-        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
+        finish: "cancelled", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
         started, firstTokenAt, toolCallsCount, cancelled: true,
       });
       return;
     }
 
+    // The last round answers from what the tools found, without more tools,
+    // instead of ending in "too many steps".
+    const finalRound = round === MAX_ROUNDS && round > 1;
+    if (finalRound && allowTools && tools.length > 0) {
+      messages.push({
+        role: "user",
+        content: "[You have used every tool step for this answer. Answer now from what you found, and say what is still unknown.]",
+      });
+    }
     const body = buildBody({
       model: target.model,
       messages,
       maxTokens: maxTokens + thinkingAllowance(effort),
       temperature,
-      tools: allowTools ? tools : [],
+      tools: allowTools && !finalRound ? tools : [],
       effort,
       usage: true,
       forbidTools: false,
@@ -390,7 +418,7 @@ async function runChat(req, { job, emit, controller }) {
 
     if (!response) {
       finishRun(emit, req, target, {
-        finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
+        finish: "cancelled", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
         started, firstTokenAt, toolCallsCount, cancelled: true,
       });
       return;
@@ -434,7 +462,7 @@ async function runChat(req, { job, emit, controller }) {
         throw new AppError("PROVIDER_ERROR", frame.message);
       } else if (frame.kind === "end" && controller.signal.aborted) {
         finishRun(emit, req, target, {
-          finish: "stopped", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
+          finish: "cancelled", totalPrompt, totalCompletion, firstPrompt, systemPrompt, tools, lastUsage, totalReasoning,
           started, firstTokenAt, toolCallsCount, cancelled: true,
         });
         return;
@@ -473,14 +501,29 @@ async function runChat(req, { job, emit, controller }) {
       })),
     });
 
+    // Calls that only look things up (and subagents) run side by side; the
+    // rest run in order, because they may ask first. Every call gets exactly
+    // one tool message back, or the next request fails.
+    const running = [];
+    const answerTool = (callId, text) => messages.push({ role: "tool", tool_call_id: callId, content: text });
+
     for (const call of toolCalls) {
+      if (controller.signal.aborted) {
+        answerTool(call.id, "Stopped by the user.");
+        continue;
+      }
       const spec = TOOLS[call.name] ?? mcpSpecs.find((s) => s.name === call.name);
-      if (!spec) continue;
+      if (!spec) {
+        answerTool(call.id, `There is no tool called ${call.name}. Use only the tools you were given.`);
+        continue;
+      }
       let args = {};
+      let badArgs = null;
       try {
-        args = JSON.parse(call.arguments || "{}");
-      } catch {
-        args = {};
+        const parsed = JSON.parse(call.arguments || "{}");
+        args = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (e) {
+        badArgs = String(e?.message ?? e);
       }
       const isMcp = Boolean(spec.serverId);
 
@@ -526,12 +569,12 @@ async function runChat(req, { job, emit, controller }) {
             log("warn", "decision inbox: could not record an ask_user question", String(e?.message ?? e));
           }
         }
-        messages.push({ role: "tool", tool_call_id: call.id, content: "The question is shown to the user." });
+        answerTool(call.id, first ? "The question is shown to the user." : "No question was given, so nothing was shown.");
         continue;
       }
       if (call.name === "todo_write") {
         emit({ type: "todos", payload: { items: Array.isArray(args.items) ? args.items : [] } });
-        messages.push({ role: "tool", tool_call_id: call.id, content: "The plan is shown." });
+        answerTool(call.id, "The plan is shown.");
         continue;
       }
 
@@ -542,18 +585,27 @@ async function runChat(req, { job, emit, controller }) {
           id: call.id,
           name: call.name,
           title,
-          detail: String(args.path ?? args.query ?? args.command ?? args.url ?? (isMcp ? JSON.stringify(args).slice(0, 120) : "")),
+          detail: toolDetail(call.name, args, isMcp),
           group: spec.group ?? "chat",
           arguments: call.arguments,
         },
       });
+
+      // Arguments that are not JSON go back to the model to fix, instead of
+      // running the tool with nothing.
+      if (badArgs !== null) {
+        const summary = "The tool input was not valid JSON.";
+        emit({ type: "tool_result", payload: { id: call.id, ok: false, summary, output: "" } });
+        answerTool(call.id, `${summary} Call ${call.name} again with a JSON object as its arguments. (${badArgs.slice(0, 160)})`);
+        continue;
+      }
 
       // Plan mode refuses anything that changes something, outright.
       const writes = new Set(["write_file", "run_command", "save_note", "learn_skill"]);
       if (approvalMode === "plan" && writes.has(call.name)) {
         const summary = "Plan mode is on, so nothing was changed. Describe the change and ask first.";
         emit({ type: "tool_result", payload: { id: call.id, ok: false, summary, output: "" } });
-        messages.push({ role: "tool", tool_call_id: call.id, content: summary });
+        answerTool(call.id, summary);
         continue;
       }
 
@@ -569,13 +621,14 @@ async function runChat(req, { job, emit, controller }) {
           preview: call.arguments.slice(0, 600),
           timer: typeof approval === "object" ? approval.timer : 0,
           threadId: req.thread_id ?? null,
+          signal: controller.signal,
         });
       }
 
       if (decision !== "approve") {
-        const summary = decision === "timeout" ? "No answer, so it was skipped." : "You said no.";
+        const summary = decision === "stopped" ? "Stopped." : decision === "timeout" ? "No answer, so it was skipped." : "You said no.";
         emit({ type: "tool_result", payload: { id: call.id, ok: false, summary, output: "" } });
-        messages.push({ role: "tool", tool_call_id: call.id, content: summary });
+        answerTool(call.id, summary);
         continue;
       }
 
@@ -583,15 +636,21 @@ async function runChat(req, { job, emit, controller }) {
 
       // An MCP tool runs on its server; the server's auto_approve decides
       // whether the call asked first (it did, unless the server is trusted).
+      // A server that fails or hangs fails this call only, not the answer.
       if (isMcp) {
-        const result = await runChatTool(call.name, args);
+        let result;
+        try {
+          result = await untilStopped(runChatTool(call.name, args, { spec }), controller.signal);
+        } catch (e) {
+          result = { ok: false, text: controller.signal.aborted ? "Stopped." : String(e?.message ?? e ?? "The tool failed.") };
+        }
         const output = String(result.text ?? "").slice(0, 60_000);
-        const summary = result.ok ? (output.split("\n")[0] ?? "Done").slice(0, 120) || "Done" : result.text.slice(0, 200) || "The tool failed.";
+        const summary = result.ok ? (output.split("\n")[0] ?? "Done").slice(0, 120) || "Done" : output.slice(0, 200) || "The tool failed.";
         emit({
           type: "tool_result",
           payload: { id: call.id, ok: result.ok, summary, output },
         });
-        messages.push({ role: "tool", tool_call_id: call.id, content: output || summary });
+        answerTool(call.id, output || summary);
         continue;
       }
 
@@ -618,45 +677,140 @@ async function runChat(req, { job, emit, controller }) {
               output: learned.skill.body.slice(0, 2000),
             },
           });
-          messages.push({ role: "tool", tool_call_id: call.id, content: `Saved skill "${learned.skill.name}".` });
+          answerTool(call.id, `Saved skill "${learned.skill.name}".`);
         } catch (e) {
           const summary = e?.message ?? "The skill could not be saved.";
           emit({ type: "tool_result", payload: { id: call.id, ok: false, summary, output: "" } });
-          messages.push({ role: "tool", tool_call_id: call.id, content: summary });
+          answerTool(call.id, summary);
         }
         continue;
       }
 
-      // A subagent works on one self-contained job and reports back.
+      // A subagent works on one self-contained job and reports back. Several
+      // subagents in one round work at the same time.
       if (call.name === "subagent") {
-        const result = await runSubagent(target, call, args, emit, controller.signal, req.thread_id ?? null);
+        running.push(
+          subagentGate(async () => {
+            const result = await runSubagent(target, call, args, emit, controller.signal, req.thread_id ?? null, {
+              useWeb,
+              useRecall,
+              cwdRoot,
+              claimCitations,
+              now: req.now ?? null,
+            });
+            emit({
+              type: "tool_result",
+              payload: { id: call.id, ok: result.ok, summary: result.summary, output: result.output },
+            });
+            answerTool(call.id, result.output || result.summary);
+          }),
+        );
+        continue;
+      }
+
+      const runBuiltin = async () => {
+        const result = await runTool(call.name, args, {
+          approved: true,
+          signal: controller.signal,
+          cwdRoot,
+          claimCitations,
+        });
         emit({
           type: "tool_result",
           payload: { id: call.id, ok: result.ok, summary: result.summary, output: result.output },
         });
-        messages.push({ role: "tool", tool_call_id: call.id, content: result.output || result.summary });
-        continue;
-      }
-
-      const result = await runTool(call.name, args, {
-        approved: true,
-        signal: controller.signal,
-        cwdRoot,
-      });
-      emit({
-        type: "tool_result",
-        payload: { id: call.id, ok: result.ok, summary: result.summary, output: result.output },
-      });
-      // The answer can show where its facts came from.
-      for (const citation of result.citations ?? []) {
-        emit({ type: "citation", payload: citation });
-      }
-      messages.push({ role: "tool", tool_call_id: call.id, content: result.output || result.summary });
+        // The answer can show where its facts came from.
+        for (const citation of result.citations ?? []) {
+          emit({ type: "citation", payload: citation });
+        }
+        answerTool(call.id, result.output || result.summary);
+      };
+      // Look-ups that change nothing run side by side; the rest in order.
+      if (!spec.risky) running.push(toolGate(runBuiltin));
+      else await runBuiltin();
     }
+    if (running.length > 0) await Promise.all(running);
   }
 
   emit({ type: "error", payload: { error: "That took too many steps. Try a smaller request." } });
 }
+
+/** The one-line detail a tool card shows under its title. */
+function toolDetail(name, args, isMcp) {
+  if (name === "subagent") return String(args.title ?? args.task ?? "").slice(0, 120);
+  const value = args.path ?? args.query ?? args.command ?? args.url;
+  if (value !== undefined && value !== null) return String(value).slice(0, 300);
+  return isMcp ? JSON.stringify(args).slice(0, 120) : "";
+}
+
+/** Resolves with the promise, or rejects as soon as the user presses Stop. */
+function untilStopped(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new AppError("CANCELLED", "Stopped."));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new AppError("CANCELLED", "Stopped."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Runs at most `limit` of the given jobs at once. */
+export function makeGate(limit) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= limit || queue.length === 0) return;
+    active += 1;
+    const { job, resolve, reject } = queue.shift();
+    Promise.resolve()
+      .then(job)
+      .then(resolve, reject)
+      .finally(() => {
+        active -= 1;
+        next();
+      });
+  };
+  return (job) =>
+    new Promise((resolve, reject) => {
+      queue.push({ job, resolve, reject });
+      next();
+    });
+}
+
+/** Maps over items with at most `limit` running at once, keeping the order. */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+/** Hands out citation numbers, so every source in one answer has its own [n]. */
+export function citationCounter(start = 1) {
+  let nextIndex = Math.max(1, Math.trunc(start) || 1);
+  return (count) => {
+    const first = nextIndex;
+    nextIndex += Math.max(0, Math.trunc(count) || 0);
+    return first;
+  };
+}
+
 
 /** The done event plus the usage record, from one place. */
 function finishRun(
@@ -708,13 +862,39 @@ function finishRun(
   });
 }
 
-// A sub-agent gets read-only tools only: it can search the web, read pages
-// and files, and recall notes — never change anything, never spawn its own
-// sub-agents. The loop is bounded so a chatty model cannot run forever.
+// A sub-agent gets read-only tools only: it can search the web (when the
+// chat's Web switch is on), read pages and files, and recall notes — never
+// change anything, never spawn its own sub-agents. The loop is bounded so a
+// chatty model cannot run forever; when it runs out of steps it still has
+// to write its report from what it found.
 const SUBAGENT_MAX_STEPS = 10;
 const SUBAGENT_MAX_TOKENS = 4096;
-const SUBAGENT_SYSTEM_PROMPT =
-  "You are a research helper inside LocalAide. You can search the web, read pages, search your saved notes and read files on this computer — use those tools whenever the task needs facts you do not already know, then report the findings as compact text with the sources you used. You cannot change files or settings; say so if the task needs that.";
+/** Tool calls one sub-agent runs side by side within one step. */
+const SUBAGENT_PARALLEL_TOOLS = 4;
+
+/** What a sub-agent is told, from the tools it really has. */
+export function subagentSystemPrompt({ web = true, recall = true } = {}) {
+  const can = [
+    web && "search the web and read web pages",
+    recall && "search the user's saved notes and documents",
+    "read and list files in the chat's folder",
+  ].filter(Boolean);
+  return [
+    `You are a research helper inside LocalAide, doing one job for the main assistant. You can ${can.join(", ")}.`,
+    "Use the tools whenever the job needs facts you do not already have. Call several tools at once when the look-ups do not depend on each other, and read the most promising pages instead of trusting snippets.",
+    "When you have enough, reply with a compact report: the findings first, then anything still uncertain. Cite sources as [n] with the numbers the tool results give, exactly as given.",
+    "You cannot change files or settings; say so if the job needs that.",
+    web ? "" : "Web access is off for this chat, so you cannot search the web. If the job needs the web, say that the user can switch on Web in the chat box.",
+  ].filter(Boolean).join(" ");
+}
+
+const STEP_LABELS = {
+  web_search: "Searching",
+  read_url: "Reading",
+  recall: "Searching notes",
+  read_file: "Reading file",
+  list_files: "Listing",
+};
 
 /** Hands one self-contained job to a helper that works on its own. */
 export async function runSubagent(target, call, args, emit, signal, parentThreadId = null, deps = {}) {
@@ -722,22 +902,38 @@ export async function runSubagent(target, call, args, emit, signal, parentThread
   const runToolFn = deps.runTool ?? runTool;
   const memorySettings = loadConfig().memory_settings ?? {};
   const memoryOn = memorySettings.enabled !== false && memorySettings.agent_access !== "none";
-  const toolSchemas = deps.tools ?? schemasFor(subagentTools({ useRecall: memoryOn }));
+  const useRecall = memoryOn && deps.useRecall !== false;
+  const useWeb = deps.useWeb !== false;
+  const toolSchemas = deps.tools ?? schemasFor(subagentTools({ useRecall, useWeb }));
   const allowed = new Set(toolSchemas.map((t) => t.function.name));
-  subagentStart({ id: call.id, parentThreadId, title: String(args.title ?? "Subagent"), task: String(args.task ?? "") });
+  const claimCitations = deps.claimCitations ?? citationCounter();
+  const title = String(args.title ?? "").trim() || "Subagent";
+  const task = String(args.task ?? "").trim();
+  subagentStart({ id: call.id, parentThreadId, title, task });
+  let totalTokens = 0;
   const step = (text, tokens) => {
     subagentStep(call.id, text);
     emit({ type: "subagent_step", payload: { id: call.id, step: text, ...(tokens !== undefined ? { tokens } : {}) } });
   };
-  step(`Starting: ${String(args.title ?? "a subtask")}`);
+  const fail = (message, partial = "") => {
+    step(`Stopped: ${message}`, totalTokens || undefined);
+    subagentFinish(call.id, { summary: message, output: partial || null, ok: false });
+    return {
+      ok: false,
+      summary: `${title}: ${message}`.slice(0, 200),
+      output: partial ? `${partial}\n\n(The helper stopped early: ${message})` : `The helper could not finish: ${message}`,
+    };
+  };
+
+  if (!task) return fail("it was given no task.");
+  step(`Starting: ${title}`);
+  const today = deps.now ? ` Today is ${String(deps.now).slice(0, 80)}.` : "";
   const messages = [
-    { role: "system", content: SUBAGENT_SYSTEM_PROMPT },
-    { role: "user", content: String(args.task ?? "") },
+    { role: "system", content: subagentSystemPrompt({ web: allowed.has("web_search"), recall: allowed.has("recall") }) + today },
+    { role: "user", content: task },
   ];
-  let totalTokens = 0;
   let content = "";
-  for (let round = 0; round < SUBAGENT_MAX_STEPS; round += 1) {
-    if (signal?.aborted) break;
+  const ask = async (tools) => {
     const result = await completeFn(target.url, {
       bearer: target.bearer,
       body: buildBody({
@@ -745,43 +941,81 @@ export async function runSubagent(target, call, args, emit, signal, parentThread
         messages,
         maxTokens: SUBAGENT_MAX_TOKENS,
         effort: { kind: "off", level: null },
-        tools: toolSchemas,
+        tools,
       }),
       signal,
     });
-    totalTokens += (result.usage.prompt ?? 0) + (result.usage.completion ?? 0);
-    if (result.content) content = result.content;
-    const calls = (result.toolCalls ?? []).filter((c) => c.name);
-    if (calls.length === 0) break;
-    messages.push({
-      role: "assistant",
-      content: result.content || null,
-      tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
-    });
-    for (const toolCall of calls) {
-      let parsed = {};
-      try {
-        parsed = JSON.parse(toolCall.arguments || "{}");
-      } catch {
-        parsed = {};
+    totalTokens += (result.usage?.prompt ?? 0) + (result.usage?.completion ?? 0);
+    if (String(result.content ?? "").trim()) content = String(result.content);
+    return result;
+  };
+
+  try {
+    let reported = false;
+    for (let round = 0; round < SUBAGENT_MAX_STEPS; round += 1) {
+      if (signal?.aborted) break;
+      const result = await ask(toolSchemas);
+      const calls = (result.toolCalls ?? []).filter((c) => c.name);
+      if (calls.length === 0) {
+        reported = true;
+        break;
       }
-      if (!allowed.has(toolCall.name)) {
-        const refused = "That tool is not available to a sub-agent.";
-        step(`Skipped ${toolCall.name}: not available to a sub-agent`);
-        messages.push({ role: "tool", tool_call_id: toolCall.id, content: refused });
-        continue;
-      }
-      const detail = String(parsed.query ?? parsed.url ?? parsed.path ?? "");
-      step(`Using ${toolCall.name}${detail ? `: ${detail.slice(0, 80)}` : ""}`);
-      const toolResult = await runToolFn(toolCall.name, parsed, { approved: true, signal });
-      const output = String(toolResult.output || toolResult.summary || "").slice(0, 60_000);
-      messages.push({ role: "tool", tool_call_id: toolCall.id, content: output || toolResult.summary });
+      messages.push({
+        role: "assistant",
+        content: result.content || null,
+        tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
+      });
+      const outputs = await mapLimit(calls, SUBAGENT_PARALLEL_TOOLS, async (toolCall) => {
+        if (!allowed.has(toolCall.name)) {
+          step(`Skipped ${toolCall.name}: not available to a sub-agent`);
+          return toolCall.name === "web_search" || toolCall.name === "read_url"
+            ? "Web access is off for this chat, so that tool is not available."
+            : "That tool is not available to a sub-agent.";
+        }
+        let parsed = {};
+        try {
+          parsed = JSON.parse(toolCall.arguments || "{}") ?? {};
+        } catch {
+          step(`Skipped ${toolCall.name}: its input was not valid JSON`);
+          return "The tool input was not valid JSON. Call it again with a JSON object.";
+        }
+        const detail = String(parsed.query ?? parsed.url ?? parsed.path ?? "");
+        step(`${STEP_LABELS[toolCall.name] ?? `Using ${toolCall.name}`}${detail ? `: ${detail.slice(0, 80)}` : ""}`);
+        const toolResult = await runToolFn(toolCall.name, parsed, {
+          approved: true,
+          signal,
+          cwdRoot: deps.cwdRoot ?? null,
+          claimCitations,
+        });
+        if (!toolResult.ok) step(`${STEP_LABELS[toolCall.name] ?? toolCall.name} failed: ${String(toolResult.summary ?? "").slice(0, 100)}`);
+        for (const citation of toolResult.citations ?? []) emit({ type: "citation", payload: citation });
+        return String(toolResult.output || toolResult.summary || "").slice(0, 60_000) || "The tool returned nothing.";
+      });
+      calls.forEach((toolCall, i) => messages.push({ role: "tool", tool_call_id: toolCall.id, content: outputs[i] }));
     }
+
+    if (signal?.aborted) return fail("the answer was stopped.", content.trim());
+
+    // Out of steps with tools still wanted: the report is written from what
+    // the helper has, without more tools.
+    if (!reported) {
+      step("Writing the report");
+      messages.push({
+        role: "user",
+        content: "You have used every tool step. Write your report now from what you found, citing sources as [n]. Say what you could not find.",
+      });
+      await ask([]);
+    }
+  } catch (e) {
+    if (signal?.aborted || e?.name === "AbortError") return fail("the answer was stopped.", content.trim());
+    log("warn", "subagent failed", String(e?.stack ?? e));
+    return fail(String(e?.message ?? e ?? "the model did not answer.").slice(0, 300), content.trim());
   }
+
   step("Reporting back", totalTokens || undefined);
   const out = {
     ok: true,
-    summary: String(args.title ?? "Subagent finished"),
+    summary: title,
     output: content.trim() || "The helper had nothing to report.",
   };
   subagentFinish(call.id, { summary: out.summary, output: out.output, ok: true });

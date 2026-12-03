@@ -168,6 +168,7 @@ export async function downloadAtomic(url, dest, expectedSize, expectedSha256, { 
   };
 
   const reader = response.body.getReader();
+  let pendingRead = null;
   try {
     let position = offset;
     while (true) {
@@ -176,11 +177,19 @@ export async function downloadAtomic(url, dest, expectedSize, expectedSha256, { 
         report(true);
         throw cancelled();
       }
+      // One read stays pending across polls: a read dropped by the poll
+      // timer would lose its chunk and fail the checksum at the end.
+      pendingRead ??= reader.read();
+      let pollTimer;
       const chunk = await Promise.race([
-        reader.read(),
-        new Promise((resolve) => setTimeout(() => resolve(null), CANCEL_POLL_MS)),
+        pendingRead,
+        new Promise((resolve) => {
+          pollTimer = setTimeout(() => resolve(null), CANCEL_POLL_MS);
+        }),
       ]);
+      clearTimeout(pollTimer);
       if (chunk === null) continue; // silent network: poll the cancel flag
+      pendingRead = null;
       const { done, value } = chunk;
       if (done) break;
       fs.writeSync(file, value, 0, value.byteLength, position);
@@ -271,32 +280,26 @@ export function startModelDownload(entry, channelId, send) {
     throw AppError.invalidInput("That model is already downloading.");
   }
   const controller = new AbortController();
-  const job = { controller, cancelled: false };
+  // mode: "pause" keeps the part files so the download resumes; "cancel"
+  // removes them.
+  const job = { controller, mode: null, entry };
   modelJobs.set(entry.id, job);
   void (async () => {
     try {
       await downloadEntry(entry, controller.signal, (event) => send(event));
     } catch (e) {
-      const stopped = isCancelled(e);
+      const stopped = isCancelled(e) || controller.signal.aborted;
+      if (stopped && job.mode === "cancel") removePartFiles(entry);
+      if (!stopped) log("error", "model download failed", `${entry.id}: ${e?.message ?? e}`);
       send({
         model_id: entry.id,
         downloaded_bytes: 0,
         total_bytes: 0,
         percent: 0,
         speed_bps: 0,
-        status: stopped ? (job.cancelled ? "paused" : "cancelled") : "failed",
+        status: stopped ? (job.mode === "cancel" ? "cancelled" : "paused") : "failed",
+        ...(stopped ? {} : { error: String(e?.message ?? e).slice(0, 300) }),
       });
-      if (!stopped) {
-        log("error", "model download failed", `${entry.id}: ${e?.message ?? e}`);
-        send({
-          model_id: entry.id,
-          downloaded_bytes: 0,
-          total_bytes: 0,
-          percent: 0,
-          speed_bps: 0,
-          status: "failed",
-        });
-      }
     } finally {
       modelJobs.delete(entry.id);
     }
@@ -304,27 +307,42 @@ export function startModelDownload(entry, channelId, send) {
   return entry.id;
 }
 
+/** The .part files a catalog entry's download leaves behind. */
+function removePartFiles(entry) {
+  const names = [entry.dest ?? entry.filename ?? `${entry.id}.gguf`, ...(entry.companions ?? []).map((c) => c.dest ?? (c.url.split("/").pop() ?? ""))];
+  for (const name of names) {
+    if (!name) continue;
+    try {
+      fs.rmSync(path.join(appDir(), "models", `${name}.part`), { force: true });
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
 /** True when a download was running and is now stopping (pause keeps the part). */
 export function pauseModelDownload(id) {
   const job = modelJobs.get(String(id));
   if (!job) return false;
-  job.cancelled = true;
+  job.mode = job.mode ?? "pause";
   job.controller.abort();
   return true;
 }
 
-export const cancelModelDownload = pauseModelDownload;
+/** Stops a download and removes what it wrote so far. */
+export function cancelModelDownload(id) {
+  const job = modelJobs.get(String(id));
+  if (!job) return false;
+  job.mode = "cancel";
+  job.controller.abort();
+  return true;
+}
 
 /** Cancel every in-flight download of a preset. */
 export function cancelPresetDownload(presetModels) {
   let stopped = false;
   for (const id of presetModels) {
-    const job = modelJobs.get(id);
-    if (job) {
-      job.cancelled = true;
-      job.controller.abort();
-      stopped = true;
-    }
+    if (cancelModelDownload(id)) stopped = true;
   }
   return stopped;
 }
@@ -577,8 +595,9 @@ export const engineDownloadRunning = () => engineJob !== null;
 
 export const cancelEngineDownload = () => {
   if (!engineJob) return false;
+  // ensureEngine's finally clears the job once the download has unwound,
+  // so a second download cannot start writing the same part file meanwhile.
   engineJob.abort();
-  engineJob = null;
   return true;
 };
 

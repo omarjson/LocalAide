@@ -91,7 +91,7 @@ export async function startRerankEngine(modelId) {
   running = { child, port, apiKey, modelId: entry.id };
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       running = null;
       throw new AppError("ENGINE_FAILED", "The reranker stopped while loading. See the engine log in Settings → Activity.");
     }

@@ -400,7 +400,7 @@
       {/if}
 
       {#if citations.length > 0 && !streaming}
-        <div class="mt-3" aria-label="Sources">
+        <div class="mt-3" role="group" aria-label="Sources">
           <button
             type="button"
             class="flex items-center gap-1.5 text-xs text-ink-500 transition-colors hover:text-ink-200"

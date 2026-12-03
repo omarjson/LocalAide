@@ -108,19 +108,32 @@ export function loadConfig() {
   try {
     const raw = fs.readFileSync(configPath(), "utf8");
     cache = merge(structuredClone(DEFAULTS), JSON.parse(raw));
-  } catch {
+  } catch (e) {
+    // A file that exists but cannot be read is kept aside before the
+    // defaults take over: the next save would otherwise overwrite every
+    // provider, key and server in it.
+    if (e?.code !== "ENOENT") {
+      try {
+        fs.copyFileSync(configPath(), `${configPath()}.corrupt-${Date.now()}`);
+      } catch {
+        /* nothing to keep */
+      }
+    }
     cache = structuredClone(DEFAULTS);
   }
   return cache;
 }
 
-/** Applies a change and writes the file atomically. */
+/**
+ * Applies a change and writes the file atomically. The change runs on a
+ * copy: a mutator that throws halfway leaves the live settings untouched.
+ */
 export function updateConfig(mutator) {
-  const cfg = loadConfig();
-  const result = mutator(cfg);
-  const next = result ?? cfg;
-  cache = next;
+  const draft = structuredClone(loadConfig());
+  const result = mutator(draft);
+  const next = result ?? draft;
   writeConfig(next);
+  cache = next;
   return next;
 }
 

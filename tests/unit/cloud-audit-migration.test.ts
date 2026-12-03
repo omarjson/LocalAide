@@ -23,7 +23,7 @@ test("legacy cloud_audit without base_url is migrated and audit writes succeed",
     provider_id TEXT NOT NULL DEFAULT '')`);
   legacy.close();
 
-  cloud.auditCloud("p1", "https://api.example.com/v1", "", "load models", "3 models", true);
+  cloud.auditCloud("p1", "https://api.example.com/v1", "", "load models", "3 models", 0, true);
   const rows = cloud.auditList(10);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].host, "api.example.com");
@@ -34,6 +34,6 @@ test("an audit write failure never throws", () => {
   dbMod.run("DROP TABLE cloud_audit");
   dbMod.run("CREATE TABLE cloud_audit (id INTEGER PRIMARY KEY, timestamp INTEGER)");
   // Missing columns: INSERT fails inside auditCloud; it must be swallowed.
-  assert.doesNotThrow(() => cloud.auditCloud("p1", "https://x.test/v1", "", "t", "s", true));
+  assert.doesNotThrow(() => cloud.auditCloud("p1", "https://x.test/v1", "", "t", "s", 0, true));
   dbMod.closeDb();
 });

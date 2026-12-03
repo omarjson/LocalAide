@@ -45,47 +45,115 @@ export async function* readStream(response, { signal, requireDone = false } = {}
   const decoder = new TextDecoder();
   let buffer = "";
   let sawDone = false;
+  let sawData = false;
+  // The data: lines of the event being read; an event ends at a blank line.
+  let eventData = [];
+  let eventName = "";
+  // Lines that are not SSE at all: a provider that ignored stream:true.
+  let plain = "";
+
+  const flushEvent = function* () {
+    if (eventData.length === 0) {
+      eventName = "";
+      return;
+    }
+    const payload = eventData.join("\n").trim();
+    const name = eventName;
+    eventData = [];
+    eventName = "";
+    if (!payload) return;
+    if (payload === "[DONE]") {
+      sawDone = true;
+      yield { kind: "done" };
+      return;
+    }
+    let json;
+    try {
+      json = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    sawData = true;
+    if (name === "error" && !json?.error) {
+      yield { kind: "error", message: String(json?.message ?? payload).slice(0, 500) };
+      return;
+    }
+    yield* framesOf(json);
+  };
+
+  const handleLine = function* (rawLine) {
+    const line = rawLine.replace(/\r$/, "");
+    if (line.trim() === "") {
+      yield* flushEvent();
+      return;
+    }
+    if (line.startsWith(":")) return;
+    if (line.startsWith("data:")) {
+      const value = line.slice(5).replace(/^ /, "");
+      // Most providers send one JSON object per data: line without the
+      // blank separator; a complete object is an event on its own.
+      if (eventData.length === 0 && value.trim() !== "[DONE]") {
+        const trimmed = value.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          try {
+            JSON.parse(trimmed);
+            eventData.push(trimmed);
+            yield* flushEvent();
+            return;
+          } catch {
+            /* part of a multi-line event */
+          }
+        }
+      }
+      if (value.trim() === "[DONE]") {
+        yield* flushEvent();
+        sawDone = true;
+        yield { kind: "done" };
+        return;
+      }
+      eventData.push(value);
+      return;
+    }
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+      return;
+    }
+    if (/^(id|retry):/.test(line)) return;
+    if (!sawData && plain.length < 4 * 1024 * 1024) plain += `${line}\n`;
+  };
 
   try {
     while (true) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) break;
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-
       let index;
       while ((index = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, index).trim();
+        const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
-        if (!line || line.startsWith(":")) continue;
-        if (line === "data: [DONE]") {
-          sawDone = true;
-          yield { kind: "done" };
-          return;
-        }
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload) continue;
-        let json;
-        try {
-          json = JSON.parse(payload);
-        } catch {
-          continue;
-        }
-        yield* framesOf(json);
-      }
-    }
-    if (buffer.trim().startsWith("data:")) {
-      const payload = buffer.trim().slice(5).trim();
-      if (payload === "[DONE]") sawDone = true;
-      else {
-        try {
-          yield* framesOf(JSON.parse(payload));
-        } catch {
-          /* a partial last frame is dropped, like the Rust client */
+        for (const frame of handleLine(line)) {
+          yield frame;
+          if (frame.kind === "done") return;
         }
       }
     }
+    if (!signal?.aborted) {
+      buffer += decoder.decode();
+      if (buffer) for (const frame of handleLine(buffer)) yield frame;
+      for (const frame of flushEvent()) yield frame;
+      // A whole JSON answer instead of a stream (a proxy that ignored stream:true).
+      if (!sawData && !sawDone && plain.trim()) {
+        try {
+          yield* framesOf(JSON.parse(plain));
+        } catch {
+          /* not JSON either: nothing to show */
+        }
+      }
+    }
+  } catch (e) {
+    // Stop aborts the body read; that is an end, not a failure.
+    if (!(e?.name === "AbortError" || signal?.aborted)) throw e;
   } finally {
     reader.cancel().catch(() => {});
   }
@@ -103,6 +171,9 @@ function* framesOf(json) {
   const delta = choice?.delta ?? choice?.message ?? {};
   if (typeof delta.content === "string" && delta.content) {
     yield { kind: "content", text: delta.content };
+  } else if (Array.isArray(delta.content)) {
+    const text = delta.content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("");
+    if (text) yield { kind: "content", text };
   }
   // DeepSeek, vLLM and others put thinking in reasoning_content.
   const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -112,7 +183,9 @@ function* framesOf(json) {
   for (const call of delta.tool_calls ?? []) {
     yield {
       kind: "tool",
-      index: call.index ?? 0,
+      // Some servers (older Ollama, a few proxies) leave out the index and
+      // send each call whole; the accumulator tells them apart.
+      index: Number.isInteger(call.index) ? call.index : null,
       id: call.id ?? null,
       name: call.function?.name ?? null,
       arguments: call.function?.arguments ?? "",
@@ -128,22 +201,50 @@ function* framesOf(json) {
 export class ToolCallAccumulator {
   constructor() {
     this.calls = new Map();
+    this.lastKey = null;
+    this.nextFree = 0;
+  }
+  /** Where a fragment without an index belongs: a new call or the last one. */
+  slotFor(frame) {
+    if (frame.index !== null && frame.index !== undefined) return frame.index;
+    const last = this.lastKey === null ? null : this.calls.get(this.lastKey);
+    const complete = (text) => {
+      if (!text?.trim()) return false;
+      try {
+        JSON.parse(text);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const startsNew =
+      !last ||
+      (frame.id && last.id && frame.id !== last.id) ||
+      (frame.name && last.name && complete(last.arguments));
+    if (!startsNew) return this.lastKey;
+    while (this.calls.has(this.nextFree)) this.nextFree += 1;
+    return this.nextFree;
   }
   push(frame) {
-    const current = this.calls.get(frame.index) ?? { id: null, name: "", arguments: "" };
+    const key = this.slotFor(frame);
+    const current = this.calls.get(key) ?? { id: null, name: "", arguments: "" };
     if (frame.id) current.id = frame.id;
     if (frame.name) current.name = frame.name;
     current.arguments += frame.arguments ?? "";
-    this.calls.set(frame.index, current);
+    this.calls.set(key, current);
+    this.lastKey = key;
   }
   list() {
+    const seen = new Set();
     return [...this.calls.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([, call], i) => ({
-        id: call.id || `call_${i}`,
-        name: call.name,
-        arguments: call.arguments || "{}",
-      }))
+      .map(([, call], i) => {
+        // Ids must be unique: the next request answers each one by id.
+        let id = call.id || `call_${i}`;
+        while (seen.has(id)) id = `${id}_${i}`;
+        seen.add(id);
+        return { id, name: call.name, arguments: call.arguments || "{}" };
+      })
       .filter((call) => call.name);
   }
 }
@@ -172,10 +273,22 @@ export async function complete(url, { bearer, body, signal, timeoutMs = 120_000 
         retryable: response.status >= 500 || response.status === 429,
       });
     }
-    const json = await response.json();
+    const raw = await response.text();
+    let json;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      throw new AppError("PROVIDER_ERROR", "The provider sent an answer LocalAide could not read.", { detail: raw.slice(0, 500), retryable: true });
+    }
+    if (json?.error) {
+      throw new AppError("PROVIDER_ERROR", String(json.error.message ?? json.error).slice(0, 300), { retryable: false });
+    }
     const message = json?.choices?.[0]?.message ?? {};
+    const content = Array.isArray(message.content)
+      ? message.content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
+      : String(message.content ?? "");
     return {
-      content: String(message.content ?? ""),
+      content,
       reasoning: String(message.reasoning_content ?? message.reasoning ?? ""),
       toolCalls: (message.tool_calls ?? []).map((call, i) => ({
         id: call.id ?? `call_${i}`,
@@ -185,6 +298,17 @@ export async function complete(url, { bearer, body, signal, timeoutMs = 120_000 
       finishReason: json?.choices?.[0]?.finish_reason ?? null,
       usage: normalizeUsage(json?.usage),
     };
+  } catch (e) {
+    if (e?.name === "AbortError") {
+      if (signal?.aborted) {
+        const stopped = new AppError("CANCELLED", "Stopped.");
+        stopped.name = "AbortError";
+        throw stopped;
+      }
+      throw new AppError("PROVIDER_TIMEOUT", `The model took longer than ${Math.round(timeoutMs / 1000)} s to answer.`, { retryable: true });
+    }
+    if (e instanceof AppError) throw e;
+    throw new AppError("PROVIDER_UNREACHABLE", "Could not reach the model. Check that it is running.", { detail: String(e?.cause ?? e), retryable: true });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
