@@ -696,6 +696,7 @@ async function runChat(req, { job, emit, controller }) {
               useRecall,
               cwdRoot,
               claimCitations,
+              now: req.now ?? null,
             });
             emit({
               type: "tool_result",
@@ -926,8 +927,9 @@ export async function runSubagent(target, call, args, emit, signal, parentThread
 
   if (!task) return fail("it was given no task.");
   step(`Starting: ${title}`);
+  const today = deps.now ? ` Today is ${String(deps.now).slice(0, 80)}.` : "";
   const messages = [
-    { role: "system", content: subagentSystemPrompt({ web: allowed.has("web_search"), recall: allowed.has("recall") }) },
+    { role: "system", content: subagentSystemPrompt({ web: allowed.has("web_search"), recall: allowed.has("recall") }) + today },
     { role: "user", content: task },
   ];
   let content = "";

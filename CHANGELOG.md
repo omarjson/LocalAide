@@ -5,6 +5,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-03
+
+### Added (sub-agents and the web)
+- **Subagents work side by side.** When the model hands out several research jobs in one step, up to three subagents run at once, and each one runs its own look-ups (searches, page reads, file reads) up to four at a time.
+- **Subagents report with sources.** Their searches and page reads add citations to the answer, numbered [1]…[n] across the whole answer, so the main answer can cite what a subagent found. A resumed answer continues the numbering.
+- **Subagents show up properly.** The step list, the View transcript button and the agents chip above the composer now appear (the tool was in the wrong group, so none of it ever showed). Each card names its job, a stopped subagent shows as stopped rather than failed, and a subagent that runs out of steps still writes its report from what it found.
+- **A Direct page reader.** Settings → Web search lists Direct, which reads a public page straight from this computer and turns its HTML into text. It is also the last fallback when the online readers fail. Every redirect is checked, and addresses that resolve inside the computer or the local network are refused.
+- **The recall tool reads memory notes** as well as indexed documents, uses meaning search when the meaning model runs, and tells the model when it matched words only.
+- **Scheduled automations run.** Daily, hourly and every-N-minutes automations were saved but never started; they now run while the app is open, one at a time, and wait when no model is loaded.
+
+### Fixed (sub-agents and the web)
+- **DuckDuckGo results had no snippets** (a wrong offset). Ads and DuckDuckGo's own links are dropped, the same page appears once, and numeric HTML entities are decoded.
+- **The chat's web tools use the provider picked in Settings** and fall back to Automatic when it fails. Automatic tries providers with a key first and no longer reports "no results" as an error.
+- **Page reading falls back** across the chosen reader, Firecrawl, Jina Reader, Exa and Direct, and an empty page or a Jina error counts as a failure instead of an empty answer.
+- **Web errors are readable.** Timeouts, unreachable sites, robot checks and rate limits say what happened instead of "Something in LocalAide failed".
+- **Stop cancels web requests**, and public IPv6 addresses can be read (all IPv6 addresses were refused before).
+- **Subagents follow the chat.** They read files in the chat's project folder, use the web only when Web is on (as the privacy policy says), know today's date, and finish as failed instead of staying "running" when the model errors.
+
+### Fixed (chat)
+- **Stop is final.** A countdown approval no longer runs a command after Stop; a stopped answer ends as stopped (with Resume) instead of an error; and the late end of a stopped answer can no longer end, save or fail the next answer or another chat.
+- **Too many steps** now ends with an answer from what the tools found, instead of an error.
+- **Tool calls the model gets wrong** (an unknown tool, arguments that are not JSON) are sent back to the model to fix, instead of breaking the next request. A failing or hung MCP tool fails only that call.
+- **Autonomous mode asks before more commands.** The read-only check let `node`, `python`, `npm`, chained or piped commands, `find -delete` and destructive `git` verbs run without asking.
+- **Terminal cards show the exit code and time again**, and a timeout or Stop ends every process a command started.
+- **Streaming is sturdier**: events split over several lines, CRLF streams, `event: error` frames, providers that send one JSON answer instead of a stream, and tool calls without an index.
+
+### Fixed (everything else)
+- **Model downloads on slow networks failed the checksum** and started over: a read dropped by the cancel poll lost its chunk. Cancel now removes the partial file (Pause keeps it), and a failed download says why.
+- **Switching the meaning model crashed.** Semantic and hybrid search fall back to words when the meaning search fails, hybrid ranks by position in each list (meaning matches were always buried), the backfill embeds every chunk, and snippets come from the matched text (PDFs too).
+- **Online voice transcription** sent audio without its WAV header, which providers reject.
+- **The local backend refuses web pages.** Requests with another site's Origin or Host are refused, so a page in your browser cannot call LocalAide's local API.
+- **A broken config.json is kept aside** as `config.json.corrupt-<time>` instead of being replaced by defaults, and a settings change that fails halfway changes nothing.
+- **Moving an online provider to another site drops its key**, as Settings promises.
+- **Backups** keep long chats (over 4 MB), and a restored config is written safely and owner-only.
+- **Share links:** a viewer link can no longer read or overwrite memory notes, a second chat or guest reply cannot take over a running stream, and token guessing no longer locks out valid links.
+- **Library:** indexing a big folder no longer freezes the app and Cancel works; deleted files leave the index; the folder watcher skips ignored folders and stops cleanly.
+- **MCP servers** start side by side, a server that fails is skipped for a minute instead of delaying every message, expired HTTP sessions reconnect, and two tools with the same cleaned name are both kept.
+- The engine reports when the system stopped it for lack of memory, a corrupt chat file is kept aside instead of overwritten, a learned skill cannot outgrow the size limit and vanish, the cloud activity log records the right success flag, and Usage "all time" works.
+
 ### Changed (logo)
 - **New logo: the orange LA monogram.** It replaces the ghost and the blue-spark chat bubble in the sidebar, title bar, chat empty state, message header and setup wizard. The setup guide keeps its four moods but draws the monogram.
 - **App icons regenerated** from `public/logo.svg` by the new `scripts/gen-icons.mjs`: Tauri PNGs (32 to 1024), `icon.icns`, `icon.ico`, the Windows Square tiles and `StoreLogo.png`. Icons of 32px and below use a heavier small-size variant so the mark stays legible at 16px.
