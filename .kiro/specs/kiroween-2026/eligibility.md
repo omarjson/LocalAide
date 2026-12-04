@@ -5,8 +5,8 @@ Kiroween 2026 accepts only projects built during the submission period, October 
 ## Summary
 
 - The first commit is a working app, not an empty setup. It landed on October 30, before the window's opening time cited in `plan.md`.
-- Almost none of that code survives. **700 of the 23,047 lines** of app source in the current tree (3.0%) trace back to the first commit.
-- Every feature a judge will see in the demo was built between October 30 and November 15.
+- Almost none of that code survives. **414 of the 43,592 lines** of app source in the current tree (0.95%) trace back to the first commit. Re-counted Dec 4 against head `e42fa4d` (tag v0.2.7).
+- Every feature a judge will see in the demo was built between October 30 and December 4 (GOAT rebuild Nov 28–29, Tauri migration Nov 29, PRs #29–#35 and three Linux fixes Nov 30–Dec 1, 0.2.7 parallel sub-agents and web-search fallback Dec 3–4).
 
 ## Timeline
 
@@ -40,18 +40,19 @@ Lines in the current app source (`src/`, `src-tauri/src/`, `src-tauri/tests/`) w
 
 | File | Lines from `890c38c` / total |
 |---|---|
-| `src-tauri/src/model_manager.rs` | 109 / 262 |
-| `src/screens/SetupWizard.svelte` | 87 / 417 |
-| `src/App.svelte` | 83 / 310 |
-| `src/screens/MemoryScreen.svelte` | 80 / 308 |
-| `src/screens/ModelManagerScreen.svelte` | 62 / 749 |
-| `src/screens/ChatScreen.svelte` | 61 / 857 |
-| `src/screens/SearchScreen.svelte` | 55 / 693 |
-| `src-tauri/src/config.rs` | 44 / 307 |
-| `src-tauri/src/lib.rs` | 21 / 316 |
-| **All app source** | **700 / 23,047 (3.0%)** |
+| `src/screens/MemoryScreen.svelte` | 93 / 815 |
+| `src/screens/ModelManagerScreen.svelte` | 76 / 946 |
+| `src/App.svelte` | 69 / 1,215 |
+| `src/screens/SearchScreen.svelte` | 61 / 705 |
+| `src/screens/SetupWizard.svelte` | 59 / 773 |
+| `src/screens/ChatScreen.svelte` | 43 / 2,876 |
+| `src/main.css` | 8 / 685 |
+| `src/main.ts` | 2 / 14 |
+| `src/components/ChatEmptyState.svelte` | 2 / 134 |
+| `src/env.d.ts` | 1 / 2 |
+| **All app source** | **414 / 43,592 (0.95%)** |
 
-These leftovers are screen skeletons, model-manager plumbing and config structs. None of them is a feature on its own.
+These leftovers are Svelte screen skeletons or CSS. No Rust line from the first commit survives. None of them is a feature on its own.
 
 On Nov 13, chat moved to a llama-server sidecar (`ea9ed68`) and the vendored engine was deleted (`d8c4427`). `indexer.rs`, `inference.rs`, `embeddings.rs`, `voice.rs`, `tools.rs` and the Dev Config screen are all deleted or rewritten.
 
@@ -86,7 +87,7 @@ Send this through the Devpost "Contact the manager" link or the Kiro Discord.
 
 > Subject: Kiroween 2026 eligibility question, LocalAide
 >
-> Hi, I'd like to check eligibility before I submit. My repo (https://github.com/omarjson/LocalAide) has a first commit on October 30 at 06:58 PDT. It contained a small prototype (about 4,100 lines of my own Rust and Svelte, plus 140,000 lines of vendored third-party llama.cpp bindings). The prototype was written [when]. Since then I deleted or rewrote almost all of it: 3% of the current 23,000 lines trace to that commit. Every feature in my demo was built between October 30 and November 15. A full breakdown is in `.kiro/specs/kiroween-2026/eligibility.md`. Is the project eligible, and if so, is there anything you'd like me to state in the submission?
+> Hi, I'd like to check eligibility before I submit. My repo (https://github.com/omarjson/LocalAide) has a first commit on October 30 at 06:58 PDT. It contained a small prototype (about 4,100 lines of my own Rust and Svelte, plus 140,000 lines of vendored third-party llama.cpp bindings). The prototype was written [when]. Since then I deleted or rewrote almost all of it: 0.95% of the current 43,592 lines trace to that commit. Every feature in my demo was built between October 30 and December 4. A full breakdown is in `.kiro/specs/kiroween-2026/eligibility.md`. Is the project eligible, and if so, is there anything you'd like me to state in the submission?
 >
 > Thanks, Omar
 

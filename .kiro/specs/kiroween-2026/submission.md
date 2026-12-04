@@ -14,7 +14,7 @@ A patched-together ghost that lives on your computer: private AI chat, document 
 
 ## Eligibility note (read first)
 
-The first commit (`890c38c`) landed on October 30 at 06:58 PDT. That is before the opening hour given in our plan, and it held a small prototype: 4,137 lines of our own Rust and Svelte, plus 140,369 lines of vendored third-party llama.cpp bindings. Nearly all of it has since been deleted or rewritten. Today 700 of the 23,047 lines of app source (3.0%) trace to that commit. Every feature in the demo was built between October 30 and November 15. The full breakdown, with commands to reproduce each number, is in [`.kiro/specs/kiroween-2026/eligibility.md`](eligibility.md). **[Say here whether the organizers confirmed eligibility.]**
+The first commit (`890c38c`) landed on October 30 at 06:58 PDT. That is before the opening hour given in our plan, and it held a small prototype: 4,137 lines of our own Rust and Svelte, plus 140,369 lines of vendored third-party llama.cpp bindings. Nearly all of it has since been deleted or rewritten. Today 414 of the 43,592 lines of app source (0.95%) trace to that commit — all of them Svelte screen skeletons or CSS; no Rust line from the first commit survives. Re-counted Dec 4 against head `e42fa4d` with the commands in `eligibility.md`. Every feature in the demo was built between October 30 and December 4 (GOAT rebuild Nov 28–29, Tauri migration Nov 29, PRs #29–#35 and three Linux fixes Nov 30–Dec 1, 0.2.7 parallel sub-agents and web-search fallback Dec 3–4). The full breakdown, with commands to reproduce each number, is in [`.kiro/specs/kiroween-2026/eligibility.md`](eligibility.md). **[Say here whether the organizers confirmed eligibility.]**
 
 ## What it does
 
@@ -83,7 +83,7 @@ Kiro is how this project kept its claims honest while moving fast.
 
 ## Known limits (stated so judges don't have to find them)
 
-- The installers are built in CI but haven't been run on real machines.
+- The macOS and Linux installers have been run on real machines (macOS Intel DMG rebuilds #7/#8 and 0.2.7 on his Mac Dec 4, Linux AppImage Dec 1-2); the Windows installer has not yet been verified on a real machine.
 - Stop, image input and meaning search have not yet been checked against a real model.
-- API keys live in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service); `config.json` keeps only a `keyring:` marker, with an owner-only file fallback on machines with no native store.
+- API keys you type in are stored as plain text in `~/.aiassistant/config.json` (masked in the UI, left out of backups unless you opt in); they are protected only by your computer's user account.
 - Builds are unsigned.
