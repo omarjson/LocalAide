@@ -82,21 +82,21 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@tauri-apps/cli": "2.12.6",
-    "electron": "^45.5.0",
+    "@tauri-apps/cli": "2.13.0",
+    "electron": "^45.6.0",
     "electron-builder": "^26.0.12",
-    "svelte-check": "^4.7.8",
+    "svelte-check": "^4.7.9",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vite-plugin-checker": "^1.0.0"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/svelte-virtual": "^3.13.54",
-    "@tauri-apps/api": "^2.12.4",
-    "mermaid": "^12.3.0",
+    "@tanstack/svelte-virtual": "^3.13.57",
+    "@tauri-apps/api": "^2.13.0",
+    "mermaid": "^12.4.1",
     "qrcode": "^1.5.4",
-    "svelte": "^5.57.3"
+    "svelte": "^5.60.0"
   }
 }
